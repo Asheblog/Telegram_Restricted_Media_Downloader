@@ -19,6 +19,21 @@ class MaintenanceMixin:
             min_interval_seconds: int = DEFAULT_MAINTENANCE_MIN_INTERVAL_SECONDS,
             force: bool = False
     ) -> bool:
+        if not self._maintenance_lock.acquire(blocking=False):
+            return False
+        try:
+            return self._maintain_locked(
+                min_interval_seconds=min_interval_seconds,
+                force=force,
+            )
+        finally:
+            self._maintenance_lock.release()
+
+    def _maintain_locked(
+            self,
+            min_interval_seconds: int = DEFAULT_MAINTENANCE_MIN_INTERVAL_SECONDS,
+            force: bool = False
+    ) -> bool:
         marker_path = f'{self.path}.maintenance'
         now = datetime.datetime.now(datetime.UTC).timestamp()
         if not force and now - self._last_maintenance_check < min_interval_seconds:

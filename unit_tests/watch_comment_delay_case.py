@@ -15,7 +15,7 @@ from module.transfer.comment_delay import (
     CommentDelayScheduler,
     normalize_optional_comment_delay_minutes,
 )
-from module.transfer_store import TransferStore
+from module.persistence.transfer_store import TransferStore
 sys.argv = _ORIGINAL_ARGV
 
 
@@ -152,11 +152,12 @@ class WatchCommentDelaySchedulerCase(unittest.TestCase):
         asyncio.run(run())
 
     def test_updating_delay_does_not_cancel_pending_captures(self):
+        from module.adapters.webui.server import WebUiServer
         from module.transfer.live_watch import LiveWatchManager
-        from module.util import make_forward_watch_rule
+        from module.utils.util import make_forward_watch_rule
 
         rule = make_forward_watch_rule(
-            'https://t.me/a', 'https://t.me/b', True, False, False
+            'https://t.me/a', 'https://t.me/b', True, False, False, 'hashtag'
         )
         watch_id = f'forward:{rule}'
         self.store.upsert_live_transfer_watch(
@@ -165,6 +166,8 @@ class WatchCommentDelaySchedulerCase(unittest.TestCase):
             source_link='https://t.me/a',
             target_link='https://t.me/b',
             include_comment=True,
+            archive_title_source='hashtag',
+            media_types={'video': True},
             comment_delay_minutes=20,
         )
         pending = self.store.schedule_deferred_discussion_capture(
@@ -182,7 +185,8 @@ class WatchCommentDelaySchedulerCase(unittest.TestCase):
             web_pending_watches={},
             web_watch_handler_clients={},
         )
-        result = manager.update_watch(watch_id, {
+        server = WebUiServer(store=self.store, operations=manager, username='admin', password='pass')
+        result = server.update_watch(watch_id, {
             'source_link': 'https://t.me/a',
             'target_link': 'https://t.me/b',
             'include_comment': True,
@@ -190,7 +194,11 @@ class WatchCommentDelaySchedulerCase(unittest.TestCase):
             'archive_by_author': False,
             'comment_delay_minutes': 120,
         })
-        self.assertEqual(120, result['watches'][0]['comment_delay_minutes'])
+        watch = result['watches'][0]
+        self.assertEqual(watch_id, watch['id'])
+        self.assertEqual(120, watch['comment_delay_minutes'])
+        self.assertEqual('hashtag', watch['archive_title_source'])
+        self.assertTrue(watch['media_types']['video'])
         fetched = self.store.get_deferred_discussion_capture(pending['id'])
         self.assertEqual('pending', fetched['status'])
         self.assertEqual(pending['due_at'], fetched['due_at'])

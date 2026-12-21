@@ -1,5 +1,0 @@
-# coding=UTF-8
-"""Compatibility shim — implementation in module.infra.uploader."""
-
-
-from module.infra.uploader import *  # noqa: F401,F403

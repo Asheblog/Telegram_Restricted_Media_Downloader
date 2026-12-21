@@ -453,7 +453,7 @@ class LiveWatchManager:
         new_resolve_deep_link = bool(payload.get("resolve_deep_link"))
         new_archive_by_author = bool(payload.get("archive_by_author"))
         new_archive_title_source = normalize_archive_title_source(
-            payload.get("archive_title_source")
+            payload.get("archive_title_source", parsed["archive_title_source"])
         )
         if "comment_delay_minutes" in payload:
             new_comment_delay_minutes = payload.get("comment_delay_minutes")

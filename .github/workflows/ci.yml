@@ -43,6 +43,20 @@ jobs:
       # 用 --locked 而非 --frozen：实测（uv 0.8.22）在 pyproject 与 uv.lock 不一致时
       # `uv sync --frozen` / `uv run --frozen` 仍 exit 0，门禁形同虚设；
       # 只有 --locked（等价的 uv lock --check）会以非零退出拦住"改了 pyproject 没重新 lock"。
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install and verify frontend
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run typecheck
+          npm --prefix frontend run test
+          npm --prefix frontend run build
+
       - name: Install dependencies
         run: uv sync --locked --group dev
 

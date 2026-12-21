@@ -10,7 +10,7 @@ install_pyrogram_stub()
 
 _ORIGINAL_ARGV = sys.argv
 sys.argv = [_ORIGINAL_ARGV[0]]
-from module.transfer_store import TransferStore
+from module.persistence.transfer_store import TransferStore
 sys.argv = _ORIGINAL_ARGV
 
 

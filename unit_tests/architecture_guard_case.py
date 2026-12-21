@@ -358,6 +358,7 @@ class ArchitectureGuardCase(unittest.TestCase):
             path.name for path in (MODULE_DIR).glob("*.py")
             if path.name not in shims
         }
+        self.assertEqual(set(), shims, "legacy top-level compatibility shims must not exist")
         self.assertEqual(EXPECTED_TOP_LEVEL_REAL, real)
 
 

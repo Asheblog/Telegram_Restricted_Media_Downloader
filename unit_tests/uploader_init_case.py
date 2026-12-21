@@ -10,7 +10,7 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 install_pyrogram_stub()
 sys.argv = [sys.argv[0]]
 
-from module.uploader import TelegramUploader
+from module.infra.uploader import TelegramUploader
 
 
 class UploaderInitCase(unittest.TestCase):

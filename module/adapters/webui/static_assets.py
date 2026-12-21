@@ -1,38 +1,29 @@
 # coding=UTF-8
-"""WebUI 静态资源加载器。
+"""WebUI 静态资源加载器（Vite 单页应用产物）。
 
-## 为什么不再把资源内联进 Python 常量
-历史实现由 ``build_frontend.py`` 把 3 份完整 HTML（内联 CSS/JS、base64 字体）写进
-``assets.py``，形成 1.2 MB / 约 15,700 行、占 ``module/`` 全部 Python 字节 41% 的
-提交物。代价是全仓第一名的 churn：近 200 次提交里被改 141 次、单次 diff 最大 2,215 行，
-而它只是机器生成的副本，reviewer 无法真正审阅。
+## 真源与产物
+- 源码唯一真源：仓库根 `frontend/`（React 19 + TypeScript + Vite + Tailwind v4）。
+- 构建产物：`module/adapters/webui/dist/webui/`，包含：
+  - `index.html`（唯一响应式 SPA 入口，桌面/平板/移动共用）
+  - `login.html`（独立登录入口页）
+  - `assets/*.js`, `assets/*.css`（带内容哈希的静态资源）
+  - `fonts/*.woff2`（按需离线字体）
 
-现在改为：``templates/`` + ``static/`` 是唯一真源，``build_frontend.py`` 产出运行时
-产物 ``dist/webui/assets.json`` + ``dist/webui/fonts/*``；本模块负责读取与缓存。
-
-## 三级来源（依次回退）
-1. 构建产物 ``dist/webui/assets.json``：生产与 CI 路径；
-2. 内存重建：**源码在时**直接调用 ``build_frontend`` 的纯函数拼装（因此改了模板/JS/CSS
-   立刻生效，不需要先跑构建；测试环境也走这条）；
-3. 都没有：抛 ``RuntimeError``，附上"跑哪条命令"的提示。
-
-字体：通过 ``load_font()`` 按需从 ``dist/webui/fonts/*``（或源码 ``static/fonts/*``）
-读取**原始字节**；HTTP 层直接回写，不再有 base64 往返。
+## 兼容性
+- Nuitka 单文件包通过 `__compiled__.containing_dir` 定位 `dist/webui`。
+- `WEB_UI_HTML`、`WEB_UI_MOBILE_HTML`、`LOGIN_PAGE_HTML`、`load_font()`、`font_names()`、
+  `clear_cache()` 保持既有接口，其中 `WEB_UI_MOBILE_HTML` 指向同一份响应式 `index.html`
+  （彻底移除旧的 UA 分支与双端重复脚本）。
 """
 from __future__ import annotations
 
-import json
 import pathlib
 import threading
 from typing import Optional
 
-def _resource_base() -> pathlib.Path:
-    """资源根目录。
 
-    在 **Nuitka 单文件/独立包**里 ``__file__`` 指向源码路径（部署机上并不存在），
-    打包进去的数据实际落在 ``__compiled__.containing_dir``。因此这里优先取后者，
-    否则冻结包会出现"产物与源码都找不到"而**首开页面必崩**。
-    """
+def _resource_base() -> pathlib.Path:
+    """资源根目录（优先 Nuitka 冻结包所在目录）。"""
     compiled = globals().get("__compiled__")
     if compiled is not None:
         containing_dir = getattr(compiled, "containing_dir", None)
@@ -45,39 +36,43 @@ def _resource_base() -> pathlib.Path:
 
 HERE = _resource_base()
 BUNDLE_DIR = HERE / "dist" / "webui"
-BUNDLE_FILE = BUNDLE_DIR / "assets.json"
 FONTS_DIR = BUNDLE_DIR / "fonts"
+ASSETS_DIR = BUNDLE_DIR / "assets"
+INDEX_HTML_FILE = BUNDLE_DIR / "index.html"
+LOGIN_HTML_FILE = BUNDLE_DIR / "login.html"
+# 保留常量名以兼容既有脚本引用（现在指向 Vite 主入口 index.html）。
+BUNDLE_FILE = INDEX_HTML_FILE
 
-_TEMPLATES_DIR = HERE / "templates"
-_STATIC_DIR = HERE / "static"
-_SOURCES_PRESENT = (_TEMPLATES_DIR / "base.html").is_file()
+_ALLOWED_ASSET_PREFIXES = ("assets/", "fonts/")
+_MIME_BY_EXT = {
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json; charset=utf-8",
+    ".map": "application/json; charset=utf-8",
+    ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+}
 
 _lock = threading.Lock()
 _cache: Optional[dict] = None
 
 
-def _load_builder():
-    """按文件路径加载 build_frontend，避免它被当成包内模块参与 import 图。"""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location(
-        "_trmd_build_frontend", HERE / "build_frontend.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _render_from_sources() -> dict:
-    """源码在时：内存里重建（不需要先跑构建）。"""
-    builder = _load_builder()
-    tailwind_css = (HERE / "dist" / "tailwind.min.css").read_text(encoding="utf-8")
-    fonts_css, _ = builder._load_font_data()
-    return {
-        "web_ui_html": builder.build_desktop_html(tailwind_css, fonts_css),
-        "web_ui_mobile_html": builder.build_mobile_html(tailwind_css, fonts_css),
-        "login_page_html": builder.build_login_page(tailwind_css, fonts_css),
-    }
+def _read_text(path: pathlib.Path, label: str) -> str:
+    if not path.is_file():
+        raise RuntimeError(
+            f"WebUI 构建产物缺失（{label}）：{path}。"
+            "请先运行 `npm --prefix frontend run build` 重新生成 dist/webui。"
+        )
+    return path.read_text(encoding="utf-8")
 
 
 def _load_bundle() -> dict:
@@ -85,20 +80,15 @@ def _load_bundle() -> dict:
     with _lock:
         if _cache is not None:
             return _cache
-        bundle: Optional[dict] = None
-        if BUNDLE_FILE.is_file():
-            bundle = json.loads(BUNDLE_FILE.read_text(encoding="utf-8"))
-        elif _SOURCES_PRESENT:
-            bundle = _render_from_sources()
-        if bundle is None:
-            raise RuntimeError(
-                "WebUI 静态资源缺失：既没有构建产物 "
-                f"{BUNDLE_FILE}，也没有模板源码 {_TEMPLATES_DIR}。"
-                "请运行 `python module/adapters/webui/build_frontend.py` 生成产物"
-                "（源码模式下无需构建，缺失说明部署包裁剪过度）。"
-            )
-        _cache = bundle
-        return bundle
+        index_html = _read_text(INDEX_HTML_FILE, "index.html")
+        login_path = LOGIN_HTML_FILE if LOGIN_HTML_FILE.is_file() else INDEX_HTML_FILE
+        login_html = _read_text(login_path, "login.html")
+        _cache = {
+            "web_ui_html": index_html,
+            "web_ui_mobile_html": index_html,
+            "login_page_html": login_html,
+        }
+        return _cache
 
 
 def clear_cache() -> None:
@@ -108,29 +98,57 @@ def clear_cache() -> None:
         _cache = None
 
 
+def _safe_resolve_asset(subpath: str) -> Optional[pathlib.Path]:
+    if not subpath or "\\" in subpath or "\x00" in subpath:
+        return None
+    normalized = subpath.lstrip("/")
+    if ".." in normalized.split("/"):
+        return None
+    if not any(normalized.startswith(prefix) for prefix in _ALLOWED_ASSET_PREFIXES):
+        return None
+    candidate = (BUNDLE_DIR / normalized).resolve()
+    try:
+        bundle_root = BUNDLE_DIR.resolve()
+    except OSError:
+        return None
+    if bundle_root not in candidate.parents:
+        return None
+    if not candidate.is_file():
+        return None
+    return candidate
+
+
+def load_static_asset(subpath: str) -> Optional[tuple[bytes, str]]:
+    """Read a static asset under dist/webui/assets/ or dist/webui/fonts/."""
+    path = _safe_resolve_asset(subpath)
+    if path is None:
+        return None
+    mime = _MIME_BY_EXT.get(path.suffix.lower(), "application/octet-stream")
+    try:
+        return path.read_bytes(), mime
+    except OSError:
+        return None
+
+
 def _font_files() -> list[pathlib.Path]:
     if FONTS_DIR.is_dir():
         return sorted(
             p for p in FONTS_DIR.iterdir()
             if p.suffix in (".woff2", ".woff", ".ttf")
         )
-    if _SOURCES_PRESENT:
-        fonts = _STATIC_DIR / "fonts"
-        if fonts.is_dir():
-            return sorted(
-                p for p in fonts.iterdir()
-                if p.suffix in (".woff2", ".woff", ".ttf")
-            )
     return []
 
 
 def load_font(filename: str) -> Optional[bytes]:
     """按文件名取字体原始字节；不存在返回 None。"""
-    if not filename or "/" in filename or "\\" in filename:
+    if not filename or "/" in filename or "\\" in filename or ".." in filename:
         return None
     for path in _font_files():
         if path.name == filename:
-            return path.read_bytes()
+            try:
+                return path.read_bytes()
+            except OSError:
+                return None
     return None
 
 
@@ -139,12 +157,6 @@ def font_names() -> list[str]:
 
 
 def __getattr__(name: str):
-    """按需暴露 3 个 HTML 资源名，保持 `from ...static_assets import WEB_UI_HTML` 可用。
-
-    字体**不**在此暴露：历史上有一个 `FONTS = {文件名: base64}` 接口，HTTP 层取它
-    再解码回字节；现已改为 `load_font()` 直接返回磁盘字节（去掉编码/解码绕路），
-    因此该接口已无调用者并被删除。
-    """
     mapping = {
         "WEB_UI_HTML": "web_ui_html",
         "WEB_UI_MOBILE_HTML": "web_ui_mobile_html",
@@ -156,12 +168,18 @@ def __getattr__(name: str):
 
 
 __all__ = [
+    "HERE",
     "BUNDLE_DIR",
     "BUNDLE_FILE",
-    "LOGIN_PAGE_HTML",
+    "FONTS_DIR",
+    "ASSETS_DIR",
+    "INDEX_HTML_FILE",
+    "LOGIN_HTML_FILE",
     "WEB_UI_HTML",
     "WEB_UI_MOBILE_HTML",
+    "LOGIN_PAGE_HTML",
     "clear_cache",
-    "font_names",
     "load_font",
+    "load_static_asset",
+    "font_names",
 ]

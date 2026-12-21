@@ -5,9 +5,9 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 
 install_pyrogram_stub()
 
-from module.archive_author_jobs import ArchiveAuthorJobStore, public_job_view
-from module.archive_author_tool import ArchiveAuthorReorganizeService
-from module.source_folders import UNKNOWN_AUTHOR_FOLDER
+from module.webops.archive_author_jobs import ArchiveAuthorJobStore, public_job_view
+from module.adapters.pikpak.archive_author import ArchiveAuthorReorganizeService
+from module.domain.archive_naming.source_folders import UNKNOWN_AUTHOR_FOLDER
 
 
 class FakeArchiveClient:
@@ -172,7 +172,7 @@ class ArchiveAuthorProgressCase(unittest.TestCase):
 
     def test_post_author_from_media_group_sibling_caption(self):
         from types import SimpleNamespace
-        from module.source_folders import post_author_from_messages
+        from module.domain.archive_naming.source_folders import post_author_from_messages
 
         marker = '\u6d77\u89d2\u793e\u533a\u4f5c\u8005\uff1a#橙色晚空'
         head = SimpleNamespace(id=73464, caption=None, text=None, media_group_id=99)
@@ -302,7 +302,7 @@ class ArchiveAuthorProgressCase(unittest.TestCase):
         self.assertEqual(250, public['result']['moves_total'])
         self.assertEqual(250, public['result']['summary']['move'])
 
-        from module.archive_author_jobs import list_job_plan_moves
+        from module.webops.archive_author_jobs import list_job_plan_moves
         page = list_job_plan_moves(store.get(job['id']), bucket='move', offset=0, limit=20)
         self.assertEqual(250, page['total'])
         self.assertEqual(20, len(page['items']))
@@ -504,7 +504,7 @@ class ArchiveAuthorProgressCase(unittest.TestCase):
 
     def test_job_store_persists_and_finds_running(self):
         import tempfile
-        from module.transfer_store import TransferStore
+        from module.persistence.transfer_store import TransferStore
 
         directory = tempfile.mkdtemp()
         try:
@@ -530,7 +530,7 @@ class ArchiveAuthorProgressCase(unittest.TestCase):
 
     def test_reorganize_job_survives_restart_for_resume(self):
         import tempfile
-        from module.transfer_store import TransferStore
+        from module.persistence.transfer_store import TransferStore
 
         directory = tempfile.mkdtemp()
         try:
@@ -556,7 +556,7 @@ class ArchiveAuthorProgressCase(unittest.TestCase):
             resumable = reloaded.find_resumable_reorganize(channel_folder='chengdudiyi8')
             self.assertIsNotNone(resumable)
             self.assertEqual(created['id'], resumable['id'])
-            from module.archive_author_jobs import completed_keys_from_job
+            from module.webops.archive_author_jobs import completed_keys_from_job
             self.assertEqual({'1 - a', '2 - b'}, completed_keys_from_job(resumable))
         finally:
             try:
@@ -788,7 +788,7 @@ class ArchiveAuthorProgressCase(unittest.TestCase):
         )
 
     def test_pace_defaults_are_faster_but_serial(self):
-        from module.archive_author_tool import (
+        from module.adapters.pikpak.archive_author import (
             RCLONE_LIST_PAUSE_SECONDS,
             RCLONE_MOVE_PAUSE_SECONDS,
         )

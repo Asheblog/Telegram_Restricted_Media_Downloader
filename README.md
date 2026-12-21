@@ -113,6 +113,17 @@ docker compose down                                     # 停止
 tar -C /opt/trmd -czf trmd-backup.tar.gz config sessions temp form rclone
 ```
 
+## 从源码构建 WebUI
+
+Docker 镜像已内置前端。直接从仓库运行 Python 服务或构建桌面程序前，先用 Node.js 22 构建一次：
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build
+```
+
+产物位于 `module/adapters/webui/dist/webui/`；运行 Python 服务时不需要 Node.js。
+
 ## 常见问题
 
 **WebUI 打不开**：先 `docker ps` 和 `docker logs -f trmd` 查看容器状态；若提示认证缺失，检查 `TRMD_WEB_USERNAME` / `TRMD_WEB_PASSWORD`。

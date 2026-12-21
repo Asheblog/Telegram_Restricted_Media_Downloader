@@ -37,7 +37,11 @@ def is_spa_page_path(path: str) -> bool:
     """Whether a GET path should serve the SPA shell (not /api or static files)."""
     if not path:
         return True
-    if path.startswith("/api/") or path.startswith("/fonts/"):
+    if (
+        path.startswith("/api/")
+        or path.startswith("/fonts/")
+        or path.startswith("/assets/")
+    ):
         return False
     normalized = path.rstrip("/") or "/"
     if normalized in SPA_VIEW_PATHS or path == "/index.html":

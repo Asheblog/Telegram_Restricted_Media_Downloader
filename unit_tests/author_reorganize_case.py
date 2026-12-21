@@ -5,7 +5,7 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 
 install_pyrogram_stub()
 
-from module.archive_reorganize import (
+from module.domain.archive_author.reorganize import (
     AuthorHint,
     REVIEW_ACTIONS,
     actions_for_execute_mode,
@@ -14,7 +14,7 @@ from module.archive_reorganize import (
     planned_count_for_execute_mode,
     rewrite_transfer_source_folder,
 )
-from module.source_folders import UNKNOWN_AUTHOR_FOLDER
+from module.domain.archive_naming.source_folders import UNKNOWN_AUTHOR_FOLDER
 
 
 class AuthorReorganizePlanCase(unittest.TestCase):

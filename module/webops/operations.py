@@ -797,6 +797,9 @@ class WebOperationsMixin:
             return
         os.makedirs(self.app.temp_directory or self.app.TEMP_DIRECTORY, exist_ok=True)
         self.transfer_store = TransferStore(directory=self.app.temp_directory)
+        start_bg = getattr(self.transfer_store, 'start_background_maintenance', None)
+        if callable(start_bg):
+            start_bg()
         system_log = getattr(self, 'system_log', None)
         if system_log is not None:
             system_log.bind(store=self.transfer_store)

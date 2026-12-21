@@ -9,8 +9,8 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 install_pyrogram_stub()
 
 from module.persistence.system_log import SystemLogTracer
-from module.pikpak_integration import PikpakIntegrationManager
-from module.transfer_store import TransferStatus, TransferStore
+from module.adapters.pikpak.integration import PikpakIntegrationManager
+from module.persistence.transfer_store import TransferStatus, TransferStore
 
 
 class FailTransferSystemLogCase(unittest.TestCase):

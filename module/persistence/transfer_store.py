@@ -1,8 +1,9 @@
 # coding=UTF-8
-import datetime  # noqa: F401 — re-export for tests that patch module.transfer_store.datetime
+import datetime  # noqa: F401 — kept re-exported for tests patching transfer_store.datetime
 import os
 import threading
 
+from module import log
 from module.persistence.store.archive_jobs import ArchiveJobsMixin
 from module.persistence.store.cleanup_logs import CleanupLogsMixin
 from module.persistence.store.connection import ConnectionMixin
@@ -79,7 +80,52 @@ class TransferStore(
         self._stale_item_logger = None
         self._leased_item_ids: set[int] = set()
         self._lease_lock = threading.Lock()
+        self._bg_maintenance_active = False
+        self._bg_maintenance_stop = threading.Event()
+        self._bg_maintenance_thread: threading.Thread | None = None
+        self._maintenance_lock = threading.Lock()
+        self._reconcile_lock = threading.Lock()
         self._init_schema()
         self._schema_ready = True
         self.maintain()
+
+    def start_background_maintenance(self, interval_seconds: float = 30.0) -> None:
+        """Start daemon worker running SQLite maintenance/reconcile off request threads."""
+        if self._bg_maintenance_active:
+            return
+        self._bg_maintenance_active = True
+        self._bg_maintenance_stop.clear()
+        poll_s = max(0.05, float(interval_seconds or 30.0))
+
+        def _loop() -> None:
+            try:
+                while not self._bg_maintenance_stop.wait(timeout=poll_s):
+                    try:
+                        self.maintain()
+                        self.reconcile_active_tasks()
+                    except Exception:  # noqa: BLE001 - worker must never die on transient error
+                        log.exception('Background SQLite maintenance failed')
+            finally:
+                conn = getattr(self._tls, 'conn', None)
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:  # noqa: BLE001
+                        log.exception('Failed to close background maintenance connection')
+                    self._tls.conn = None
+
+        thread = threading.Thread(
+            target=_loop, name='trmd-store-maintenance', daemon=True
+        )
+        self._bg_maintenance_thread = thread
+        thread.start()
+
+    def stop_background_maintenance(self, timeout: float = 2.0) -> None:
+        """Stop background maintenance worker cleanly."""
+        self._bg_maintenance_stop.set()
+        self._bg_maintenance_active = False
+        thread = self._bg_maintenance_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=timeout)
+        self._bg_maintenance_thread = None
 

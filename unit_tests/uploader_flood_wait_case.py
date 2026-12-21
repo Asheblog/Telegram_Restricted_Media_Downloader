@@ -12,17 +12,17 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 install_pyrogram_stub()
 sys.argv = [sys.argv[0]]
 
-from module.enums import UploadStatus
-from module.diagnostics import default_diagnostic
-from module.task import UploadTask
-from module.uploader import TelegramUploader
+from module.core.enums import UploadStatus
+from module.utils.diagnostics import default_diagnostic
+from module.domain.transfer_state.models import UploadTask
+from module.infra.uploader import TelegramUploader
 from pyrogram.errors import FloodWait
 from pyrogram.errors.exceptions import FilePartMissing
 
 
 class UploaderFloodWaitCase(unittest.TestCase):
     def test_progress_upload_records_completed_part_index_without_ahead_of_boundary(self):
-        from module.stdio import ProgressBar
+        from module.utils.stdio import ProgressBar
 
         class FakeProgress:
             def update(self, *args, **kwargs):
@@ -181,8 +181,8 @@ class UploaderFloodWaitCase(unittest.TestCase):
                 upload_task.chat_id = 'target-chat'
 
                 async def run_case():
-                    with patch('module.uploader.asyncio.sleep') as sleep_mock, \
-                            patch('module.uploader.random.uniform', return_value=0):
+                    with patch('module.infra.uploader.asyncio.sleep') as sleep_mock, \
+                            patch('module.infra.uploader.random.uniform', return_value=0):
                         await uploader.resume_upload(upload_task)
                         sleep_mock.assert_awaited_once_with(11)
 
@@ -335,7 +335,7 @@ class UploaderFloodWaitCase(unittest.TestCase):
             )
 
             async def run_case():
-                with patch('module.uploader.os.path.getsize', return_value=4 * 1024 ** 3 + 1):
+                with patch('module.infra.uploader.os.path.getsize', return_value=4 * 1024 ** 3 + 1):
                     await uploader.create_upload_task(link='target-chat', upload_task=upload_task)
 
             asyncio.run(run_case())
@@ -387,9 +387,9 @@ class UploaderFloodWaitCase(unittest.TestCase):
                 async def parse_text_entities(*args, **kwargs):
                     return {}
 
-                with patch('module.uploader.asyncio.sleep') as sleep_mock, \
-                        patch('module.uploader.random.uniform', return_value=0), \
-                        patch('module.uploader.utils.parse_text_entities', side_effect=parse_text_entities):
+                with patch('module.infra.uploader.asyncio.sleep') as sleep_mock, \
+                        patch('module.infra.uploader.random.uniform', return_value=0), \
+                        patch('module.infra.uploader.utils.parse_text_entities', side_effect=parse_text_entities):
                     await uploader.send_media(SimpleNamespace(), upload_task)
                     sleep_mock.assert_awaited_once_with(7)
 

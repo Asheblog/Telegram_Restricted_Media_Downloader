@@ -1,7 +1,7 @@
 # coding=UTF-8
 import unittest
 
-from module.statistics_payload import (
+from module.adapters.webui.statistics_payload import (
     OTHER_CHANNEL_LABEL,
     build_statistics_payload,
 )

@@ -6,7 +6,7 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 
 install_pyrogram_stub()
 
-from module.local_storage_guard import LocalStorageGuard
+from module.persistence.local_storage_guard import LocalStorageGuard
 
 
 class LocalStorageGuardCase(unittest.TestCase):

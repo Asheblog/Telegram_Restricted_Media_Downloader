@@ -12,7 +12,7 @@ sys.argv = [sys.argv[0]]
 
 class ArchiveByAuthorFlagCase(unittest.TestCase):
     def test_forward_rule_round_trip_archive_title_source(self):
-        from module.util import make_forward_watch_rule, parse_forward_watch_rule
+        from module.utils.util import make_forward_watch_rule, parse_forward_watch_rule
 
         rule = make_forward_watch_rule(
             'https://t.me/a',
@@ -38,7 +38,7 @@ class ArchiveByAuthorFlagCase(unittest.TestCase):
         self.assertEqual('body', parsed_underscore['archive_title_source'])
 
     def test_forward_rule_round_trip_archive_by_author(self):
-        from module.util import make_forward_watch_rule, parse_forward_watch_rule
+        from module.utils.util import make_forward_watch_rule, parse_forward_watch_rule
 
         rule = make_forward_watch_rule(
             'https://t.me/a',
@@ -54,7 +54,7 @@ class ArchiveByAuthorFlagCase(unittest.TestCase):
         self.assertFalse(parsed['resolve_deep_link'])
 
     def test_archive_default_flat_opt_in_nests_author(self):
-        from module.source_folders import UNKNOWN_AUTHOR_FOLDER, archive_source_folder
+        from module.domain.archive_naming.source_folders import UNKNOWN_AUTHOR_FOLDER, archive_source_folder
 
         caption = '标题一行\n作者：#示例作者\n正文'
         message = SimpleNamespace(
@@ -93,7 +93,7 @@ class ArchiveByAuthorFlagCase(unittest.TestCase):
         )
 
     def test_archive_pikpak_item_honours_explicit_flag_without_task(self):
-        from module.pikpak_integration import PikpakIntegrationManager
+        from module.adapters.pikpak.integration import PikpakIntegrationManager
 
         archive_folders = []
 

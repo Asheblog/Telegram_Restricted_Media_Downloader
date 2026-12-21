@@ -470,6 +470,26 @@ class TasksMixin:
     ) -> int:
         if getattr(self._tls, "reconciling", False):
             return 0
+        if not self._reconcile_lock.acquire(blocking=False):
+            return 0
+        try:
+            return self._reconcile_active_tasks_locked(
+                min_interval_seconds=min_interval_seconds,
+                force=force,
+                item_timeout_seconds=item_timeout_seconds,
+                empty_watch_timeout_seconds=empty_watch_timeout_seconds,
+            )
+        finally:
+            self._reconcile_lock.release()
+
+    def _reconcile_active_tasks_locked(
+        self,
+        *,
+        min_interval_seconds: int = DEFAULT_RECONCILE_MIN_INTERVAL_SECONDS,
+        force: bool = False,
+        item_timeout_seconds: int | None = None,
+        empty_watch_timeout_seconds: int = STALE_EMPTY_WATCH_INLINE_TIMEOUT_SECONDS,
+    ) -> int:
         now = datetime.datetime.now(datetime.UTC).timestamp()
         if not force and now - self._last_reconcile_check < max(
             1, int(min_interval_seconds)

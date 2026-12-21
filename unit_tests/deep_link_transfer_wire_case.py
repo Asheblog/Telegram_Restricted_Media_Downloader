@@ -15,7 +15,7 @@ from module.core.message_filter_factory import build_runtime_message_filter
 from module.persistence.transfer_store import TransferStore
 from module.transfer.deep_link import DeepLinkResolveError
 from module.transfer.runner import WebTransferRunner
-from module.transfer_store import TransferStatus
+from module.persistence.transfer_store import TransferStatus
 sys.argv = _ORIGINAL_ARGV
 
 
@@ -763,7 +763,7 @@ class DeepLinkMultiMediaWireCase(unittest.TestCase):
 
 class DeepLinkArchiveFolderCase(unittest.TestCase):
     def test_archive_prefers_item_source_folder_over_bot_message_username(self):
-        from module.pikpak_integration import PikpakIntegrationManager
+        from module.adapters.pikpak.integration import PikpakIntegrationManager
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
@@ -826,7 +826,7 @@ class DeepLinkArchiveFolderCase(unittest.TestCase):
             self.assertEqual('swag_vip', store.get_item(item_id)['source_folder'])
 
     def test_archive_prefers_source_link_over_bot_message_when_no_item_folder(self):
-        from module.pikpak_integration import PikpakIntegrationManager
+        from module.adapters.pikpak.integration import PikpakIntegrationManager
 
         archive_folders = []
 
@@ -867,7 +867,7 @@ class DeepLinkArchiveFolderCase(unittest.TestCase):
         self.assertEqual(['swag_vip/1'], archive_folders)
 
     def test_archive_recovers_parent_folder_for_discussion_item_without_folder(self):
-        from module.pikpak_integration import PikpakIntegrationManager
+        from module.adapters.pikpak.integration import PikpakIntegrationManager
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
@@ -928,7 +928,7 @@ class DeepLinkArchiveFolderCase(unittest.TestCase):
             _close_store(store)
 
     def test_archive_skips_text_only_message_without_creating_folder(self):
-        from module.pikpak_integration import PikpakIntegrationManager
+        from module.adapters.pikpak.integration import PikpakIntegrationManager
 
         folder_calls = []
         archive_calls = []
@@ -977,7 +977,7 @@ class DeepLinkArchiveFolderCase(unittest.TestCase):
         self.assertEqual([], archive_calls)
 
     def test_ingest_failure_recognizes_unsupported_file_reply(self):
-        from module.pikpak_integration import PikpakIntegrationManager
+        from module.adapters.pikpak.integration import PikpakIntegrationManager
 
         unsupported = SimpleNamespace(
             text='当前文件不支持，PikPak 正在努力支持中',
@@ -996,7 +996,7 @@ class DeepLinkArchiveFolderCase(unittest.TestCase):
         )
 
     def test_wait_for_ingest_returns_false_immediately_on_unsupported_reply(self):
-        from module.pikpak_integration import PikpakIntegrationManager
+        from module.adapters.pikpak.integration import PikpakIntegrationManager
 
         class FakeClient:
             async def get_chat_history(self, chat_id, limit):
@@ -1133,7 +1133,7 @@ class WebRangeAlbumArchiveCase(unittest.TestCase):
         from module.core.media_types import MEDIA_TYPES_DEFAULT
         from module.core.message_filter_factory import build_runtime_message_filter
         from module.transfer.runner import WebTransferRunner
-        from module.transfer_store import TransferStore, TransferStatus
+        from module.persistence.transfer_store import TransferStore, TransferStatus
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)

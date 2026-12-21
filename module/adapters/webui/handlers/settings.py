@@ -5,17 +5,25 @@ from http import HTTPStatus
 
 from module.adapters.webui.contracts import WebUiApiError, sanitize_settings
 from module.adapters.webui.view_model import WebUiViewModel
+from module import __version__
+
+
+def _schema_with_version(schema: dict) -> dict:
+    merged = dict(schema)
+    merged.setdefault('app_version', __version__)
+    return merged
 
 
 def handle_get(handler, server, parsed) -> bool:
     if parsed.path != '/api/settings':
         return False
     settings = server.get_sanitized_settings()
-    schema = server.settings_schema()
+    schema = _schema_with_version(server.settings_schema())
     handler._send_json({
         'settings': settings,
         'schema': schema,
-        'settings_model': WebUiViewModel.settings_model(settings, schema)
+        'settings_model': WebUiViewModel.settings_model(settings, schema),
+        'version': __version__,
     })
     return True
 
@@ -27,11 +35,12 @@ def handle_patch(handler, server, parsed) -> bool:
         payload = handler._read_json()
         settings = server.update_settings(payload)
         sanitized = sanitize_settings(settings)
-        schema = server.settings_schema()
+        schema = _schema_with_version(server.settings_schema())
         handler._send_json({
             'settings': sanitized,
             'schema': schema,
-            'settings_model': WebUiViewModel.settings_model(sanitized, schema)
+            'settings_model': WebUiViewModel.settings_model(sanitized, schema),
+            'version': __version__,
         })
     except WebUiApiError:
         # 请求体本身的问题（非法 JSON / 非对象 / 超限）按原错误码上抛，

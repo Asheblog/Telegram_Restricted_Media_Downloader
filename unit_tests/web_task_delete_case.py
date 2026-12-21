@@ -24,11 +24,11 @@ def import_with_clean_argv(importer):
         sys.argv = original_argv
 
 
-from module.transfer_store import TransferStore, TransferStatus
+from module.persistence.transfer_store import TransferStore, TransferStatus
 
-UploadStatus = import_with_clean_argv(lambda: __import__('module.enums', fromlist=['UploadStatus']).UploadStatus)
-UploadTask = import_with_clean_argv(lambda: __import__('module.task', fromlist=['UploadTask']).UploadTask)
-TelegramUploader = import_with_clean_argv(lambda: __import__('module.uploader', fromlist=['TelegramUploader']).TelegramUploader)
+UploadStatus = import_with_clean_argv(lambda: __import__('module.core.enums', fromlist=['UploadStatus']).UploadStatus)
+UploadTask = import_with_clean_argv(lambda: __import__('module.domain.transfer_state.models', fromlist=['UploadTask']).UploadTask)
+TelegramUploader = import_with_clean_argv(lambda: __import__('module.infra.uploader', fromlist=['TelegramUploader']).TelegramUploader)
 
 
 def import_downloader_class():
@@ -111,7 +111,7 @@ class WebTaskDeleteCase(unittest.TestCase):
         from module.webops.task_manager import WebUITaskManager
 
         MediaManager = import_with_clean_argv(
-            lambda: __import__('module.media_manager', fromlist=['MediaManager']).MediaManager
+            lambda: __import__('module.persistence.media_manager', fromlist=['MediaManager']).MediaManager
         )
 
         TelegramRestrictedMediaDownloader = import_downloader_class()
@@ -201,7 +201,7 @@ class WebTaskDeleteCase(unittest.TestCase):
         asyncio.run(run_case())
 
     def test_should_continue_web_transfer_task_no_recursion_with_task_manager(self):
-        from module.web_task_manager import WebUITaskManager
+        from module.webops.task_manager import WebUITaskManager
 
         TelegramRestrictedMediaDownloader = import_downloader_class()
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:

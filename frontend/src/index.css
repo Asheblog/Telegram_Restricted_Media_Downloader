@@ -1,0 +1,148 @@
+@import "tailwindcss";
+
+/* TRMD Console v2.0 Design Tokens — Light & Dark (Figma Semantic Collection) */
+:root,
+[data-theme="light"] {
+  --color-bg-canvas: #f8fafc;
+  --color-bg-sidebar: #ffffff;
+  --color-bg-surface: #ffffff;
+  --color-bg-surface-subtle: #f1f5f9;
+  --color-bg-surface-hover: #e2e8f0;
+  --color-bg-accent-soft: #eff6ff;
+  --color-bg-code: #0f172a;
+
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748b;
+  --color-text-inverse: #ffffff;
+  --color-text-accent: #2563eb;
+
+  --color-border-default: #e2e8f0;
+  --color-border-subtle: #f1f5f9;
+  --color-border-focus: #2563eb;
+
+  --color-brand-primary: #2563eb;
+  --color-brand-primary-hover: #1d4ed8;
+
+  --color-status-running-bg: #eff6ff;
+  --color-status-running-text: #2563eb;
+  --color-status-success-bg: #ecfdf5;
+  --color-status-success-text: #059669;
+  --color-status-warning-bg: #fffbeb;
+  --color-status-warning-text: #d97706;
+  --color-status-danger-bg: #fef2f2;
+  --color-status-danger-text: #dc2626;
+  --color-status-neutral-bg: #f1f5f9;
+  --color-status-neutral-text: #475569;
+  --color-status-archive-bg: #f5f3ff;
+  --color-status-archive-text: #7c3aed;
+}
+
+[data-theme="dark"] {
+  --color-bg-canvas: #0b0f17;
+  --color-bg-sidebar: #0f1623;
+  --color-bg-surface: #131c2b;
+  --color-bg-surface-subtle: #192336;
+  --color-bg-surface-hover: #212e45;
+  --color-bg-accent-soft: #172554;
+  --color-bg-code: #0b0f17;
+
+  --color-text-primary: #f1f5f9;
+  --color-text-secondary: #94a3b8;
+  --color-text-muted: #64748b;
+  --color-text-inverse: #0f172a;
+  --color-text-accent: #60a5fa;
+
+  --color-border-default: #2a3954;
+  --color-border-subtle: #192336;
+  --color-border-focus: #3b82f6;
+
+  --color-brand-primary: #3b82f6;
+  --color-brand-primary-hover: #60a5fa;
+
+  --color-status-running-bg: #172554;
+  --color-status-running-text: #60a5fa;
+  --color-status-success-bg: #064e3b;
+  --color-status-success-text: #34d399;
+  --color-status-warning-bg: #451a03;
+  --color-status-warning-text: #fbbf24;
+  --color-status-danger-bg: #450a0a;
+  --color-status-danger-text: #f87171;
+  --color-status-neutral-bg: #192336;
+  --color-status-neutral-text: #94a3b8;
+  --color-status-archive-bg: #2e1065;
+  --color-status-archive-text: #a78bfa;
+}
+
+@theme inline {
+  --color-canvas: var(--color-bg-canvas);
+  --color-sidebar: var(--color-bg-sidebar);
+  --color-surface: var(--color-bg-surface);
+  --color-subtle: var(--color-bg-surface-subtle);
+  --color-hover: var(--color-bg-surface-hover);
+  --color-accent-soft: var(--color-bg-accent-soft);
+  --color-code: var(--color-bg-code);
+
+  --color-primary: var(--color-text-primary);
+  --color-secondary: var(--color-text-secondary);
+  --color-muted: var(--color-text-muted);
+  --color-inverse: var(--color-text-inverse);
+  --color-accent: var(--color-text-accent);
+
+  --color-line: var(--color-border-default);
+  --color-line-subtle: var(--color-border-subtle);
+  --color-focus: var(--color-border-focus);
+
+  --color-brand: var(--color-brand-primary);
+  --color-brand-hover: var(--color-brand-primary-hover);
+
+  --font-sans: "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-bg-canvas);
+    color: var(--color-text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  * {
+    border-color: var(--color-border-default);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-border-default);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-text-muted);
+}

@@ -8,8 +8,8 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 
 install_pyrogram_stub()
 
-from module.media_manager import MediaManager
-from module.transfer_store import TransferStatus, TransferStore
+from module.persistence.media_manager import MediaManager
+from module.persistence.transfer_store import TransferStatus, TransferStore
 
 
 class MediaManagerCase(unittest.TestCase):

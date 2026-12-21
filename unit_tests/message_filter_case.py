@@ -9,7 +9,7 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 
 install_pyrogram_stub()
 
-from module.filter import MessageFilter
+from module.core.filter import MessageFilter
 
 
 def make_message(**kwargs):
