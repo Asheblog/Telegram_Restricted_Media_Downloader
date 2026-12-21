@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   Save,
-  RotateCcw,
   Plus,
   CheckCircle2,
   Download,
@@ -14,6 +13,7 @@ import type {
   SettingsPayload,
   PikPakAccountsResponse,
   PikPakAccountModel,
+  RcloneTestResponse,
 } from '../api/types';
 import {
   Button,
@@ -40,7 +40,7 @@ function getNested(obj: Record<string, unknown>, path: string, fallback: unknown
   return getSettingValue(obj, path, fallback);
 }
 
-export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
+export function SettingsPage() {
   const queryClient = useQueryClient();
   const { notify } = useToast();
   const importRef = useRef<HTMLInputElement | null>(null);
@@ -50,7 +50,6 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
   const [dirtyKeys, setDirtyKeys] = useState<Set<string>>(new Set());
 
   // PikPak account add form
-  const [newRemote, setNewRemote] = useState('');
   const [newUser, setNewUser] = useState('');
   const [newPass, setNewPass] = useState('');
 
@@ -89,11 +88,10 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
   });
 
   const addAccountMutation = useMutation({
-    mutationFn: (body: { remote: string; username: string; password: string }) =>
+    mutationFn: (body: { username: string; password: string }) =>
       api.post('/api/setup/rclone/account', body),
     onSuccess: () => {
       notify('PikPak 账号已添加', 'success');
-      setNewRemote('');
       setNewUser('');
       setNewPass('');
       void queryClient.invalidateQueries({ queryKey: ['pikpak-accounts'] });
@@ -103,8 +101,16 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
   });
 
   const testAccountMutation = useMutation({
-    mutationFn: (remote: string) => api.post<{ ok?: boolean; message?: string }>('/api/setup/rclone/test', { remote }),
-    onSuccess: (res) => notify(res.message || 'Remote 验证成功', res.ok === false ? 'error' : 'success'),
+    mutationFn: (remote: string) => api.post<RcloneTestResponse>('/api/setup/rclone/test', { remote }),
+    onSuccess: ({ probe }) => {
+      if (!probe.ok) {
+        notify(probe.message, 'error');
+        return;
+      }
+      notify('Remote 已验证并启用', 'success');
+      void queryClient.invalidateQueries({ queryKey: ['pikpak-accounts'] });
+      void queryClient.invalidateQueries({ queryKey: ['settings'] });
+    },
     onError: (e: Error) => notify(e.message, 'error'),
   });
 
@@ -177,6 +183,7 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
     try {
       const parsed = JSON.parse(await file.text());
       await api.post('/api/watches/forward/import', parsed);
+      void queryClient.invalidateQueries({ queryKey: ['watches'] });
       notify('监听转发备份已导入', 'success');
     } catch (e) {
       notify((e as Error).message, 'error');
@@ -192,6 +199,8 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
   ];
 
   const accounts: PikPakAccountModel[] = accountsQuery.data?.accounts ?? [];
+  const accountLimit = accountsQuery.data?.limit;
+  const rcloneError = accountsQuery.error?.message || accountsQuery.data?.rclone_error;
   const filterMediaTypes =
     (getNested(draft, 'global.message_filter.media_types', {}) as Record<string, boolean>) || {};
   const keywords = (getNested(draft, 'global.message_filter.keywords.words', []) as string[]) || [];
@@ -372,10 +381,11 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
               <Card className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-[15px] font-semibold">
-                    PikPak 绑定账号（{accounts.length} / {accountsQuery.data?.max_accounts ?? 5}）
+                    PikPak 绑定账号{accountLimit !== undefined && ('（' + accounts.length + ' / ' + accountLimit + '）')}
                   </h2>
                 </div>
-                {accounts.length === 0 ? (
+                {rcloneError && <p role="alert" className="text-[13px] text-[var(--color-status-danger-text)]">{rcloneError}</p>}
+                {accountsQuery.isPending ? <p role="status" className="text-[13px] text-muted">正在读取账号…</p> : accounts.length === 0 ? (
                   <div className="text-[13px] text-muted py-2">尚未绑定 PikPak rclone remote</div>
                 ) : (
                   <div className="space-y-2">
@@ -401,7 +411,7 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
                               disabled={testAccountMutation.isPending}
                               onClick={() => testAccountMutation.mutate(acc.remote)}
                             >
-                              验证 Remote
+                              验证并启用
                             </Button>
                             {!isActive && (
                               <>
@@ -432,13 +442,7 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
 
                 <div className="pt-3 border-t border-line-subtle space-y-2.5">
                   <div className="text-[12px] font-medium text-secondary">添加新 PikPak 账号</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <Input
-                      value={newRemote}
-                      onChange={(e) => setNewRemote(e.target.value)}
-                      placeholder="Remote 名称（如 pikpak_backup）"
-                      className="mono"
-                    />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <Input
                       value={newUser}
                       onChange={(e) => setNewUser(e.target.value)}
@@ -455,14 +459,13 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
                     <Button
                       size="sm"
                       variant="primary"
-                      disabled={addAccountMutation.isPending}
+                      disabled={addAccountMutation.isPending || accountLimit === undefined || accounts.length >= accountLimit}
                       onClick={() => {
-                        if (!newRemote.trim() || !newUser.trim() || !newPass) {
-                          notify('请填写 Remote 名称、账号与密码', 'warning');
+                        if (!newUser.trim() || !newPass) {
+                          notify('请填写账号与密码', 'warning');
                           return;
                         }
                         addAccountMutation.mutate({
-                          remote: newRemote.trim(),
                           username: newUser.trim(),
                           password: newPass,
                         });
@@ -605,13 +608,11 @@ export function SettingsPage({ onReLogin }: { onReLogin?: () => void }) {
               <Card className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-[15px] font-semibold">Telegram 凭证与 Bot Token</h2>
-                  {onReLogin && (
-                    <Button size="sm" variant="secondary" onClick={onReLogin}>
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      重新登录 Telegram
-                    </Button>
-                  )}
                 </div>
+                <details className="text-[13px] text-secondary">
+                  <summary className="cursor-pointer font-medium">如何重新登录 Telegram</summary>
+                  <p className="mt-2">停止服务，备份后移走 sessions 目录中的会话文件，再重启服务并在初始化向导中登录。</p>
+                </details>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <label className="text-[12px] text-secondary">API ID</label>

@@ -1,20 +1,14 @@
 import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, ArrowRight, ShieldCheck } from 'lucide-react';
 import { api, ApiError } from '../../api/client';
-import type { AuthStatusResponse, SetupStatusResponse } from '../../api/types';
+import type { AuthStatusResponse, RcloneTestResponse, SetupStatusResponse } from '../../api/types';
 import { Button, Card, Input, useToast } from '../ui';
 import { formatPhoneHint } from '../../lib/format';
 
-interface SetupWizardProps {
-  onComplete: () => void;
-  reLoginMode?: boolean;
-  onCancelReLogin?: () => void;
-}
-
-export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }: SetupWizardProps) {
+export function SetupWizard({ status }: { status: SetupStatusResponse }) {
   const { notify } = useToast();
-  const [status, setStatus] = useState<SetupStatusResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -27,7 +21,6 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
   const [proxyPort, setProxyPort] = useState('');
 
   // Step 2: Telegram Auth
-  const [authState, setAuthState] = useState<AuthStatusResponse>({ step: 'pending' });
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
@@ -36,50 +29,30 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
   const [lastName, setLastName] = useState('');
 
   // Step 3: rclone
-  const [remote, setRemote] = useState('pikpak');
+  const [remote, setRemote] = useState(status.steps.rclone.remote);
   const [rcloneUser, setRcloneUser] = useState('');
   const [rclonePass, setRclonePass] = useState('');
-  const [rcloneHint, setRcloneHint] = useState('');
 
   // Step 4: Bot token
   const [botToken, setBotToken] = useState('');
 
-  async function refreshSetup() {
-    try {
-      const data = await api.get<SetupStatusResponse>('/api/setup/status');
-      setStatus(data);
-      const step = data.current_step;
-      if (step === 'telegram' || data.telegram?.done === false) {
-        void pollAuthStatus();
-      }
-    } catch (e) {
-      setError((e as Error).message || '读取初始化状态失败');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function pollAuthStatus() {
-    try {
-      const st = await api.get<AuthStatusResponse>('/api/auth/status');
-      setAuthState(st);
-      if (st.step === 'done') {
-        setTimeout(() => void refreshSetup(), 400);
-      }
-    } catch {
-      // ignore transient
-    }
-  }
+  const current = status.current_step;
+  const auth = useQuery({
+    queryKey: ['telegram-auth-status'],
+    queryFn: () => api.get<AuthStatusResponse>('/api/auth/status'),
+    enabled: current === 'telegram',
+    refetchInterval: 1500,
+  });
+  const authState = auth.data ?? { step: 'pending' };
+  const authDone = current === 'telegram' && authState.step === 'done';
 
   useEffect(() => {
-    void refreshSetup();
-  }, []);
+    if (authDone) void queryClient.invalidateQueries({ queryKey: ['setup-status'] });
+  }, [authDone, queryClient]);
 
-  useEffect(() => {
-    if (status?.current_step !== 'telegram') return;
-    const timer = setInterval(() => void pollAuthStatus(), 1500);
-    return () => clearInterval(timer);
-  }, [status?.current_step]);
+  function updateStatus(next: SetupStatusResponse) {
+    queryClient.setQueryData(['setup-status'], next);
+  }
 
   async function submitApi() {
     if (!apiId.trim() || !apiHash.trim()) {
@@ -92,18 +65,11 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
       const payload: Record<string, unknown> = {
         api_id: apiId.trim(),
         api_hash: apiHash.trim(),
-        enable_proxy: proxyEnabled,
+        proxy: proxyEnabled ? {
+          enable_proxy: true, scheme: proxyScheme, hostname: proxyHost.trim(), port: Number(proxyPort),
+        } : { enable_proxy: false },
       };
-      if (proxyEnabled) {
-        payload.proxy = {
-          enable_proxy: true,
-          scheme: proxyScheme,
-          hostname: proxyHost.trim(),
-          port: Number(proxyPort || 0),
-        };
-      }
-      await api.post('/api/setup/api', payload);
-      await refreshSetup();
+      updateStatus(await api.post<SetupStatusResponse>('/api/setup/api', payload));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -116,7 +82,7 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
     setError('');
     try {
       await api.post('/api/auth/submit', { step: kind, ...value });
-      await pollAuthStatus();
+      await auth.refetch();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -132,13 +98,13 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
     setBusy(true);
     setError('');
     try {
-      await api.post('/api/setup/rclone', {
+      const next = await api.post<SetupStatusResponse>('/api/setup/rclone', {
         remote: remote.trim() || 'pikpak',
         username: rcloneUser.trim(),
         password: rclonePass,
       });
-      setRcloneHint('rclone 配置并验证成功');
-      await refreshSetup();
+      notify('rclone 配置并验证成功', 'success');
+      updateStatus(next);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -150,14 +116,14 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
     setBusy(true);
     setError('');
     try {
-      const res = await api.post<{ ok?: boolean; message?: string }>('/api/setup/rclone/test', {
+      const { probe, status: next } = await api.post<RcloneTestResponse>('/api/setup/rclone/test', {
         remote: remote.trim() || 'pikpak',
       });
-      if (res.ok === false) {
-        setError(res.message || 'Remote 验证失败');
+      if (!probe.ok) {
+        setError(probe.message);
       } else {
-        setRcloneHint(res.message || '已有 Remote 验证通过');
-        await refreshSetup();
+        notify('已有 Remote 已验证并启用', 'success');
+        updateStatus(next);
       }
     } catch (e) {
       setError((e as Error).message);
@@ -170,9 +136,9 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
     setBusy(true);
     setError('');
     try {
-      await api.post('/api/setup/bot', { bot_token: botToken.trim() });
+      const next = await api.post<SetupStatusResponse>('/api/setup/bot', { bot_token: botToken.trim() });
       notify('Bot Token 已保存', 'success');
-      onComplete();
+      updateStatus(next);
     } catch (e) {
       if (e instanceof ApiError) setError(e.message);
       else setError(String(e));
@@ -185,8 +151,7 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
     setBusy(true);
     setError('');
     try {
-      await api.post('/api/setup/bot/skip', {});
-      onComplete();
+      updateStatus(await api.post<SetupStatusResponse>('/api/setup/bot/skip', {}));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -194,25 +159,11 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
     }
   }
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-canvas text-secondary">
-        正在读取初始化配置…
-      </div>
-    );
-  }
-
-  const current = reLoginMode
-    ? 'telegram'
-    : status?.current_step && status.current_step !== 'done'
-      ? status.current_step
-      : 'telegram';
-
   const steps = [
-    { key: 'api', num: '1', label: '1. API 凭证', sub: status?.api?.done ? '已完成' : '待配置' },
-    { key: 'telegram', num: '2', label: '2. Telegram 登录', sub: status?.telegram?.done ? '已完成' : '等待登录' },
-    { key: 'rclone', num: '3', label: '3. PikPak rclone', sub: status?.rclone?.done ? '已完成' : '必选' },
-    { key: 'bot', num: '4', label: '4. Bot Token', sub: status?.bot?.done ? '已完成' : '可选' },
+    { key: 'api', num: '1', label: '1. API 凭证', sub: status.steps.api.done ? '已完成' : '待配置' },
+    { key: 'telegram', num: '2', label: '2. Telegram 登录', sub: status.steps.telegram.done ? '已完成' : '等待登录' },
+    { key: 'rclone', num: '3', label: '3. PikPak rclone', sub: status.steps.rclone.done ? '已完成' : '必选' },
+    { key: 'bot', num: '4', label: '4. Bot Token', sub: status.steps.bot.done ? '已完成' : '可选' },
   ];
 
   return (
@@ -260,15 +211,16 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
         </Card>
 
         {/* Error Banner */}
-        {error && (
+        {(error || (current === 'telegram' && (auth.error?.message || authState.error))) && (
           <div
+            role="alert"
             className="rounded-[8px] px-3.5 py-2.5 text-[13px]"
             style={{
               backgroundColor: 'var(--color-status-danger-bg)',
               color: 'var(--color-status-danger-text)',
             }}
           >
-            {error}
+            {error || auth.error?.message || authState.error}
           </div>
         )}
 
@@ -343,6 +295,7 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
                   使用 Telegram 绑定手机号完成 WebUI 会话授权。
                 </p>
               </div>
+              {authState.hint && <p className="text-[12px] text-secondary">{authState.hint}</p>}
 
               {authState.step === 'pending' || authState.step === 'preparing' ? (
                 <div className="rounded-[8px] bg-subtle p-4 text-[13px] text-secondary">
@@ -413,10 +366,13 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
                       placeholder="输入 2FA 密码"
                     />
                   </div>
-                  <div className="flex justify-end">
+                  <div className="flex justify-end gap-2">
+                    <Button variant="secondary" disabled={busy} onClick={() => void submitTelegramAuth('password', { password: '' })}>
+                      使用恢复代码
+                    </Button>
                     <Button
                       variant="primary"
-                      disabled={busy}
+                      disabled={busy || !password.trim()}
                       onClick={() =>
                         void submitTelegramAuth('password', {
                           value: password,
@@ -440,7 +396,7 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
                       variant="primary"
                       disabled={busy}
                       onClick={() =>
-                        void submitTelegramAuth('recovery_code', { value: recoveryCode.trim() })
+                        void submitTelegramAuth('recovery_code', { recovery_code: recoveryCode.trim() })
                       }
                     >
                       提交恢复代码
@@ -476,19 +432,12 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
                   <div className="text-[var(--color-status-danger-text)]">
                     {authState.error || '等待 Telegram 授权状态…'}
                   </div>
-                  <Button variant="secondary" size="sm" onClick={() => void pollAuthStatus()}>
+                  <Button variant="secondary" size="sm" onClick={() => void auth.refetch()}>
                     重新检查状态
                   </Button>
                 </div>
               )}
 
-              {reLoginMode && onCancelReLogin && (
-                <div className="flex justify-start pt-2">
-                  <Button variant="secondary" onClick={onCancelReLogin}>
-                    返回控制台
-                  </Button>
-                </div>
-              )}
             </>
           )}
 
@@ -515,21 +464,16 @@ export function SetupWizard({ onComplete, reLoginMode = false, onCancelReLogin }
                 <label className="text-[12px] text-secondary">PikPak 密码</label>
                 <Input type="password" value={rclonePass} onChange={(e) => setRclonePass(e.target.value)} />
               </div>
-              {rcloneHint && (
-                <div className="rounded-[8px] bg-accent-soft px-3 py-2 text-[12px] text-accent">
-                  {rcloneHint}
-                </div>
-              )}
               <div className="rounded-[8px] bg-accent-soft px-3 py-2.5 text-[12px] text-accent">
                 提示：初始化完成后可在「系统设置 → PikPak 多账号」绑定最多 5 个账号并一键切换激活。
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-                <Button variant="secondary" onClick={() => void refreshSetup()}>
+                <Button variant="secondary" disabled={busy} onClick={() => void queryClient.invalidateQueries({ queryKey: ['setup-status'] })}>
                   刷新状态
                 </Button>
                 <div className="flex gap-2">
                   <Button variant="secondary" disabled={busy} onClick={() => void testExistingRclone()}>
-                    仅验证已有
+                    验证并启用已有 Remote
                   </Button>
                   <Button variant="primary" disabled={busy} onClick={() => void submitRclone()}>
                     保存并验证

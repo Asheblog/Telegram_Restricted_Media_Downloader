@@ -11,14 +11,8 @@ import {
   Upload,
   History,
 } from 'lucide-react';
-import { api, withTzQuery } from '../api/client';
-import type {
-  TasksResponse,
-  TaskModel,
-  TaskDetailResponse,
-  OperationModel,
-  StatisticsResponse,
-} from '../api/types';
+import { api } from '../api/client';
+import type { TasksResponse, TaskModel, TaskDetailResponse } from '../api/types';
 import {
   Button,
   Card,
@@ -36,6 +30,86 @@ import {
 import { formatTime, formatBytes } from '../lib/format';
 
 type TransferSubTab = 'tasks' | 'channel-download' | 'upload' | 'operations';
+
+type OperationStatus = 'pending' | 'running' | 'success' | 'failure';
+
+interface OperationRecord {
+  id: string;
+  type: 'channel_download' | 'upload' | string;
+  status: OperationStatus | string;
+  payload?: Record<string, unknown> | null;
+  error_message?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+interface OperationListResponse {
+  operations: OperationRecord[];
+}
+
+const MEDIA_TYPE_OPTIONS = [
+  { key: 'video', label: '视频' },
+  { key: 'photo', label: '图片' },
+  { key: 'audio', label: '音频' },
+  { key: 'document', label: '文件' },
+  { key: 'voice', label: '语音' },
+  { key: 'text', label: '文本' },
+  { key: 'animation', label: '动图' },
+  { key: 'video_note', label: '圆形视频' },
+] as const;
+
+type MediaTypeKey = (typeof MEDIA_TYPE_OPTIONS)[number]['key'];
+type MediaTypeSelection = Record<MediaTypeKey, boolean>;
+
+const ALL_MEDIA_TYPES: MediaTypeSelection = {
+  video: true,
+  photo: true,
+  audio: true,
+  document: true,
+  voice: true,
+  text: true,
+  animation: true,
+  video_note: true,
+};
+
+const OPERATION_TYPE_LABELS: Record<string, string> = {
+  channel_download: '频道下载',
+  upload: '本地上传',
+};
+
+function operationTarget(op: OperationRecord): string {
+  if (op.type === 'channel_download') return String(op.payload?.chat_link || '');
+  if (op.type === 'upload') return String(op.payload?.path || '');
+  return '';
+}
+
+interface RangeErrors {
+  start?: string;
+  end?: string;
+}
+
+function validateMessageRange(startRaw: string, endRaw: string): RangeErrors {
+  const start = startRaw.trim();
+  const end = endRaw.trim();
+  if (!start && !end) return {};
+  if (!start || !end) {
+    return {
+      ...(start ? {} : { start: '起始消息 ID 必须与结束消息 ID 同时填写' }),
+      ...(end ? {} : { end: '结束消息 ID 必须与起始消息 ID 同时填写' }),
+    };
+  }
+  const errors: RangeErrors = {};
+  if (!/^\d+$/.test(start) || Number(start) <= 0) {
+    errors.start = '起始消息 ID 必须是正整数';
+  }
+  if (!/^\d+$/.test(end) || Number(end) <= 0) {
+    errors.end = '结束消息 ID 必须是正整数';
+  }
+  if (!errors.start && !errors.end && Number(end) < Number(start)) {
+    errors.end = '结束消息 ID 不能小于起始消息 ID';
+  }
+  return errors;
+}
 
 export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferSubTab }) {
   const queryClient = useQueryClient();
@@ -55,6 +129,10 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   const [includeComment, setIncludeComment] = useState(false);
   const [resolveDeepLink, setResolveDeepLink] = useState(false);
   const [archiveByAuthor, setArchiveByAuthor] = useState(false);
+  const [archiveTitleSource, setArchiveTitleSource] = useState('auto');
+  const [mediaTypesMode, setMediaTypesMode] = useState<'inherit' | 'custom'>('inherit');
+  const [mediaTypeSelection, setMediaTypeSelection] = useState<MediaTypeSelection>(ALL_MEDIA_TYPES);
+  const [rangeErrors, setRangeErrors] = useState<RangeErrors>({});
 
   // Channel download form
   const [dlLinks, setDlLinks] = useState('');
@@ -76,13 +154,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
 
   const opsQuery = useQuery({
     queryKey: ['operations'],
-    queryFn: () => api.get<{ operations: OperationModel[] }>('/api/operations'),
-    enabled: tab === 'operations',
-  });
-
-  const statsQuery = useQuery({
-    queryKey: ['statistics'],
-    queryFn: () => api.get<StatisticsResponse>(withTzQuery('/api/statistics')),
+    queryFn: () => api.get<OperationListResponse>('/api/operations'),
     enabled: tab === 'operations',
   });
 
@@ -100,6 +172,10 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       setSourceLink('');
       setStartId('');
       setEndId('');
+      setArchiveTitleSource('auto');
+      setMediaTypesMode('inherit');
+      setMediaTypeSelection(ALL_MEDIA_TYPES);
+      setRangeErrors({});
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
     },
     onError: (e: Error) => notify(e.message, 'error'),
@@ -182,6 +258,11 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   }, [tasks, statusFilter, search]);
 
   function handleSubmitCreate() {
+    const errors = validateMessageRange(startId, endId);
+    setRangeErrors(errors);
+    if (errors.start || errors.end) return;
+    const start = startId.trim();
+    const end = endId.trim();
     const payload: Record<string, unknown> = {
       source_link: sourceLink.trim(),
       target_profile: targetProfile,
@@ -189,11 +270,11 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       include_comment: includeComment,
       resolve_deep_link: resolveDeepLink,
       archive_by_author: archiveByAuthor,
+      archive_title_source: archiveTitleSource,
+      media_types: mediaTypesMode === 'custom' ? mediaTypeSelection : null,
+      start_id: start ? Number(start) : null,
+      end_id: end ? Number(end) : null,
     };
-    if (startId.trim() && endId.trim()) {
-      payload.start_id = Number(startId);
-      payload.end_id = Number(endId);
-    }
     createMutation.mutate(payload);
   }
 
@@ -368,6 +449,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                                   size="sm"
                                   variant="ghost"
                                   onClick={() => deleteMutation.mutate(task.id)}
+                                  aria-label={`删除任务 #${task.id}`}
                                   title="删除任务"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -418,6 +500,17 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                         <Button size="sm" variant="secondary" onClick={() => setDetailTaskId(task.id)}>
                           详情
                         </Button>
+                        {task.can_delete && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => deleteMutation.mutate(task.id)}
+                            aria-label={`删除任务 #${task.id}`}
+                            title="删除任务"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -555,36 +648,37 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
               刷新
             </Button>
           </div>
-          {(opsQuery.data?.operations ?? statsQuery.data?.operations ?? []).length === 0 ? (
+          {(opsQuery.data?.operations ?? []).length === 0 ? (
             <EmptyState title="暂无操作记录" />
           ) : (
             <div className="divide-y divide-line-subtle">
-              {(opsQuery.data?.operations ?? statsQuery.data?.operations ?? [])
-                .slice()
-                .reverse()
-                .map((op, i) => (
+              {(opsQuery.data?.operations ?? []).map((op, i) => {
+                const target = operationTarget(op);
+                return (
                   <div key={op.id || i} className="px-4 py-3 flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-medium">{op.kind || 'operation'}</span>
-                        <StatusBadge
-                          kind={
-                            op.status === 'success' || op.status === 'done'
-                              ? 'completed'
-                              : op.status === 'failure' || op.status === 'error'
-                                ? 'failed'
-                                : 'running'
-                          }
-                          label={op.status || 'done'}
-                        />
+                        <span className="text-[13px] font-medium">
+                          {OPERATION_TYPE_LABELS[op.type] || op.type || '操作'}
+                        </span>
+                        <StatusBadge status={op.status} />
                       </div>
-                      <div className="text-[12px] text-secondary mt-0.5 break-words">
-                        {op.detail || op.error || '—'}
-                      </div>
+                      {target && (
+                        <div className="text-[12px] text-secondary mt-0.5 break-words">{target}</div>
+                      )}
+                      {op.error_message && (
+                        <div
+                          className="text-[12px] mt-0.5 break-words"
+                          style={{ color: 'var(--color-status-danger-text)' }}
+                        >
+                          {op.error_message}
+                        </div>
+                      )}
                     </div>
                     <span className="mono text-[11px] text-muted shrink-0">{formatTime(op.created_at)}</span>
                   </div>
-                ))}
+                );
+              })}
             </div>
           )}
         </Card>
@@ -612,8 +706,9 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
         }
       >
         <div className="space-y-1.5">
-          <label className="text-[12px] text-secondary">来源链接</label>
+          <label htmlFor="transfer-source-link" className="text-[12px] text-secondary">来源链接</label>
           <Input
+            id="transfer-source-link"
             value={sourceLink}
             onChange={(e) => setSourceLink(e.target.value)}
             placeholder="https://t.me/channel/123"
@@ -625,36 +720,58 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <label className="text-[12px] text-secondary">起始消息 ID（可选）</label>
+            <label htmlFor="transfer-start-id" className="text-[12px] text-secondary">起始消息 ID（可选）</label>
             <Input
+              id="transfer-start-id"
               value={startId}
-              onChange={(e) => setStartId(e.target.value)}
-              placeholder="自动检测"
+              onChange={(e) => {
+                setStartId(e.target.value);
+                if (rangeErrors.start) setRangeErrors((prev) => ({ ...prev, start: undefined }));
+              }}
+              placeholder="留空自动检测"
               className="mono"
+              aria-invalid={Boolean(rangeErrors.start)}
+              aria-describedby={rangeErrors.start ? 'transfer-start-error' : undefined}
             />
+            {rangeErrors.start && (
+              <p id="transfer-start-error" role="alert" className="text-[12px]" style={{ color: 'var(--color-status-danger-text)' }}>
+                {rangeErrors.start}
+              </p>
+            )}
           </div>
           <div className="space-y-1.5">
-            <label className="text-[12px] text-secondary">结束消息 ID（可选）</label>
+            <label htmlFor="transfer-end-id" className="text-[12px] text-secondary">结束消息 ID（可选）</label>
             <Input
+              id="transfer-end-id"
               value={endId}
-              onChange={(e) => setEndId(e.target.value)}
-              placeholder="留空到最新"
+              onChange={(e) => {
+                setEndId(e.target.value);
+                if (rangeErrors.end) setRangeErrors((prev) => ({ ...prev, end: undefined }));
+              }}
+              placeholder="与起始 ID 配对"
               className="mono"
+              aria-invalid={Boolean(rangeErrors.end)}
+              aria-describedby={rangeErrors.end ? 'transfer-end-error' : undefined}
             />
+            {rangeErrors.end && (
+              <p id="transfer-end-error" role="alert" className="text-[12px]" style={{ color: 'var(--color-status-danger-text)' }}>
+                {rangeErrors.end}
+              </p>
+            )}
           </div>
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[12px] text-secondary">目标配置</label>
-          <Select value={targetProfile} onChange={(e) => setTargetProfile(e.target.value)}>
+          <label htmlFor="transfer-target-profile" className="text-[12px] text-secondary">目标配置</label>
+          <Select id="transfer-target-profile" value={targetProfile} onChange={(e) => setTargetProfile(e.target.value)}>
             <option value="pikpak">PikPak 文档转存（按来源频道归档）</option>
             <option value="telegram">通用 Telegram 目标</option>
           </Select>
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-[12px] text-secondary">目标链接</label>
-          <Input value={targetLink} onChange={(e) => setTargetLink(e.target.value)} />
+          <label htmlFor="transfer-target-link" className="text-[12px] text-secondary">目标链接</label>
+          <Input id="transfer-target-link" value={targetLink} onChange={(e) => setTargetLink(e.target.value)} />
         </div>
 
         <div className="rounded-[8px] border border-line p-3 space-y-2.5">
@@ -670,6 +787,74 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
             <span className="text-[13px]">按作者归档（Archive Author）</span>
             <Toggle checked={archiveByAuthor} onChange={setArchiveByAuthor} label="按作者归档" />
           </div>
+          <div className="space-y-1.5">
+            <label htmlFor="transfer-archive-title-source" className="text-[12px] text-secondary">
+              归档标题来源
+            </label>
+            <Select
+              id="transfer-archive-title-source"
+              value={archiveTitleSource}
+              onChange={(e) => setArchiveTitleSource(e.target.value)}
+            >
+              <option value="auto">自动</option>
+              <option value="title">优先标题</option>
+              <option value="hashtag">优先标签</option>
+              <option value="body">优先正文</option>
+            </Select>
+            <div className="text-[11px] text-muted">
+              控制叶子目录摘要优先取标题、标签或正文；与按作者归档无关，默认自动。
+            </div>
+          </div>
+          <fieldset className="space-y-2">
+            <legend className="text-[12px] text-secondary mb-1.5">媒体类型</legend>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="transfer-media-types-mode"
+                  value="inherit"
+                  checked={mediaTypesMode === 'inherit'}
+                  onChange={() => setMediaTypesMode('inherit')}
+                  className="h-4 w-4 accent-[var(--color-brand-primary)] cursor-pointer"
+                />
+                <span>使用系统设置</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="radio"
+                  name="transfer-media-types-mode"
+                  value="custom"
+                  checked={mediaTypesMode === 'custom'}
+                  onChange={() => setMediaTypesMode('custom')}
+                  className="h-4 w-4 accent-[var(--color-brand-primary)] cursor-pointer"
+                />
+                <span>自定义</span>
+              </label>
+            </div>
+            <div className="text-[11px] text-muted">
+              自定义时整表替换系统设置；默认继承全局允许的媒体类型。
+            </div>
+            {mediaTypesMode === 'custom' && (
+              <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1 sm:grid-cols-4">
+                {MEDIA_TYPE_OPTIONS.map((option) => (
+                  <label key={option.key} className="inline-flex items-center gap-2 text-[13px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={mediaTypeSelection[option.key]}
+                      onChange={(e) =>
+                        setMediaTypeSelection((prev) => ({
+                          ...prev,
+                          [option.key]: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 accent-[var(--color-brand-primary)] cursor-pointer"
+                    />
+                    <span>{option.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
         </div>
       </Drawer>
 

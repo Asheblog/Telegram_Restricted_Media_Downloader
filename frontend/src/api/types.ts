@@ -211,38 +211,6 @@ export interface OperationModel {
   [key: string]: unknown;
 }
 
-export interface MediaItemEntry {
-  item_id: number;
-  task_id: number;
-  file_name?: string;
-  file_size?: number;
-  local_path?: string;
-  status?: string;
-  error_message?: string;
-  source_link?: string;
-  source_chat_id?: string;
-  source_message_id?: number;
-  can_cleanup?: boolean;
-  can_retry?: boolean;
-  updated_at?: string;
-}
-
-export interface MediaOrphanEntry {
-  file_path: string;
-  file_size?: number;
-  mtime?: number;
-}
-
-export interface MediaScanResponse {
-  items?: MediaItemEntry[];
-  orphans?: MediaOrphanEntry[];
-  items_total?: number;
-  orphans_total?: number;
-  total_cleanable_size?: number;
-  retention_days?: number;
-  [key: string]: unknown;
-}
-
 export interface DownloadRecordModel {
   id: number;
   source_chat_id: string;
@@ -291,13 +259,20 @@ export interface SettingsPayload {
 }
 
 export interface SetupStatusResponse {
-  setup_ready?: boolean;
-  current_step?: string;
-  api?: { done?: boolean };
-  telegram?: { done?: boolean };
-  rclone?: { done?: boolean; resolved?: boolean; message?: string; remotes?: string[] };
-  bot?: { done?: boolean; prompt?: boolean; optional?: boolean; dismissed?: boolean; configured?: boolean };
-  [key: string]: unknown;
+  ready: boolean;
+  wizard_active: boolean;
+  current_step: 'api' | 'telegram' | 'rclone' | 'bot' | 'done';
+  steps: {
+    api: { done: boolean };
+    telegram: { done: boolean };
+    rclone: { done: boolean; remote: string };
+    bot: { done: boolean };
+  };
+}
+
+export interface RcloneTestResponse {
+  probe: { ok: boolean; message: string };
+  status: SetupStatusResponse;
 }
 
 export interface AuthStatusResponse {
@@ -319,9 +294,10 @@ export interface PikPakAccountModel {
 
 export interface PikPakAccountsResponse {
   accounts: PikPakAccountModel[];
-  active_remote?: string;
-  max_accounts?: number;
-  config_path?: string;
+  active: string;
+  limit: number;
+  remotes: string[];
+  rclone_error: string;
 }
 
 export interface ArchiveAuthorChannel {

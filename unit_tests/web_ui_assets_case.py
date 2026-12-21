@@ -3,10 +3,12 @@
 import gzip
 import http.client
 import json
+import socket
 import sys
 import tempfile
+import time
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from unit_tests.pyrogram_stub import install_pyrogram_stub
 
@@ -23,6 +25,74 @@ sys.argv = _ORIGINAL_ARGV
 
 
 class WebUiAssetsCase(unittest.TestCase):
+    @staticmethod
+    def _login_cookie(server):
+        conn = http.client.HTTPConnection(server.host, server.port, timeout=5)
+        try:
+            conn.request(
+                'POST',
+                '/api/auth/login',
+                body=json.dumps({'username': 'admin', 'password': 'pass', 'remember_me': True}),
+                headers={'Content-Type': 'application/json'},
+            )
+            response = conn.getresponse()
+            response.read()
+            return response.getheader('Set-Cookie').split(';', 1)[0]
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _open_sse(server, cookie):
+        sock = socket.create_connection((server.host, server.port), timeout=3)
+        request = (
+            f'GET /api/events HTTP/1.1\r\n'
+            f'Host: {server.host}:{server.port}\r\n'
+            f'Cookie: {cookie}\r\n'
+            f'Accept: text/event-stream\r\n\r\n'
+        )
+        sock.sendall(request.encode('ascii'))
+        return sock
+
+    def _open_ready_sse(self, server, cookie):
+        sock = self._open_sse(server, cookie)
+        self._read_until(sock, b'event: ready')
+        deadline = time.monotonic() + 1.0
+        while not server._sse_streams and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(server._sse_streams, 'SSE stream was not registered in time')
+        return sock
+
+    @staticmethod
+    def _read_until(sock, marker, timeout=2.5):
+        deadline = time.monotonic() + timeout
+        data = b''
+        while marker not in data:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise AssertionError(f'timed out waiting for {marker!r}; got {data!r}')
+            sock.settimeout(remaining)
+            try:
+                chunk = sock.recv(4096)
+            except socket.timeout:
+                continue
+            if not chunk:
+                raise AssertionError(f'connection closed before {marker!r}; got {data!r}')
+            data += chunk
+        return data
+
+    @staticmethod
+    def _wait_closed(sock, timeout=2.5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            sock.settimeout(max(0.01, deadline - time.monotonic()))
+            try:
+                chunk = sock.recv(4096)
+            except socket.timeout:
+                return False
+            if not chunk:
+                return True
+        return False
+
     def test_unified_responsive_spa_and_login_page(self):
         html = static_assets.WEB_UI_HTML
         mobile = static_assets.WEB_UI_MOBILE_HTML
@@ -130,6 +200,115 @@ class WebUiAssetsCase(unittest.TestCase):
                 self.assertIn('event: snapshot', body)
                 self.assertIn(__version__, body)
             finally:
+                server.stop()
+                store.close()
+
+    def test_sse_emits_change_when_same_row_is_updated(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = TransferStore(directory=tmp)
+            task_id = store.create_task('https://t.me/source/1', 'https://t.me/pikpak_bot')
+            server = WebUiServer(store=store, username='admin', password='pass')
+            server.start(open_browser=False)
+            sock = None
+            try:
+                cookie = self._login_cookie(server)
+                with patch(
+                    'module.adapters.webui.handlers.events._EVENT_POLL_INTERVAL_SECONDS',
+                    0.05,
+                ):
+                    sock = self._open_ready_sse(server, cookie)
+
+                    store.update_task(task_id, completed_items=7)
+
+                    data = self._read_until(sock, b'event: change')
+                    self.assertIn(b'event: change', data)
+            finally:
+                if sock is not None:
+                    sock.close()
+                server.stop()
+                store.close()
+
+    def test_sse_stream_closes_after_session_expires(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = TransferStore(directory=tmp)
+            server = WebUiServer(store=store, username='admin', password='pass')
+            server.start(open_browser=False)
+            sock = None
+            try:
+                expiry = int(time.time()) + 2
+                payload = f'{expiry}.nonce-for-expiry-test'
+                token = f'{payload}.{server._sign_session_payload(payload)}'
+                cookie = f'{server.SESSION_COOKIE_NAME}={token}'
+                with patch(
+                    'module.adapters.webui.handlers.events._EVENT_POLL_INTERVAL_SECONDS',
+                    0.05,
+                ):
+                    sock = self._open_ready_sse(server, cookie)
+                    self.assertTrue(
+                        self._wait_closed(sock, timeout=4.0),
+                        'SSE stream must close once its session token expires',
+                    )
+            finally:
+                if sock is not None:
+                    sock.close()
+                server.stop()
+                store.close()
+
+    def test_sse_stream_stops_and_releases_slot_on_server_stop(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = TransferStore(directory=tmp)
+            server = WebUiServer(store=store, username='admin', password='pass')
+            server.start(open_browser=False)
+            sock = None
+            try:
+                cookie = self._login_cookie(server)
+                sock = self._open_ready_sse(server, cookie)
+                server.stop()
+                self.assertTrue(
+                    self._wait_closed(sock, timeout=2.0),
+                    'SSE stream must close promptly when server stops',
+                )
+                deadline = time.monotonic() + 2.0
+                while server._sse_streams and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual({}, server._sse_streams)
+            finally:
+                if sock is not None:
+                    sock.close()
+                server.stop()
+                store.close()
+
+    def test_sse_stream_cap_evicts_oldest_stream(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            store = TransferStore(directory=tmp)
+            server = WebUiServer(store=store, username='admin', password='pass')
+            server.start(open_browser=False)
+            sockets = []
+            try:
+                cookie = self._login_cookie(server)
+                with patch(
+                    'module.adapters.webui.handlers.events._EVENT_POLL_INTERVAL_SECONDS',
+                    0.05,
+                ), patch('module.adapters.webui.handlers.events.MAX_SSE_STREAMS', 2):
+                    first = self._open_ready_sse(server, cookie)
+                    sockets.append(first)
+                    second = self._open_ready_sse(server, cookie)
+                    sockets.append(second)
+                    third = self._open_sse(server, cookie)
+                    sockets.append(third)
+                    data = self._read_until(third, b'event: ready')
+                    self.assertIn(b'200', data.split(b'\r\n', 1)[0])
+
+                    self.assertTrue(
+                        self._wait_closed(first, timeout=2.0),
+                        'oldest SSE stream should be evicted when the cap is reached',
+                    )
+                    second.settimeout(0.25)
+                    with self.assertRaises(socket.timeout):
+                        second.recv(4096)
+            finally:
+                for sock in sockets:
+                    sock.close()
                 server.stop()
                 store.close()
 

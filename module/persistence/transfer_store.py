@@ -3,6 +3,7 @@ import datetime  # noqa: F401 — kept re-exported for tests patching transfer_s
 import os
 import threading
 
+from module import log
 from module.persistence.store.archive_jobs import ArchiveJobsMixin
 from module.persistence.store.cleanup_logs import CleanupLogsMixin
 from module.persistence.store.connection import ConnectionMixin
@@ -82,6 +83,8 @@ class TransferStore(
         self._bg_maintenance_active = False
         self._bg_maintenance_stop = threading.Event()
         self._bg_maintenance_thread: threading.Thread | None = None
+        self._maintenance_lock = threading.Lock()
+        self._reconcile_lock = threading.Lock()
         self._init_schema()
         self._schema_ready = True
         self.maintain()
@@ -101,14 +104,14 @@ class TransferStore(
                         self.maintain()
                         self.reconcile_active_tasks()
                     except Exception:  # noqa: BLE001 - worker must never die on transient error
-                        pass
+                        log.exception('Background SQLite maintenance failed')
             finally:
                 conn = getattr(self._tls, 'conn', None)
                 if conn is not None:
                     try:
                         conn.close()
                     except Exception:  # noqa: BLE001
-                        pass
+                        log.exception('Failed to close background maintenance connection')
                     self._tls.conn = None
 
         thread = threading.Thread(

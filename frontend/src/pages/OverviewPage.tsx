@@ -14,7 +14,6 @@ import { api, withTzQuery } from '../api/client';
 import type {
   TasksResponse,
   StatisticsResponse,
-  MediaScanResponse,
   SettingsPayload,
   PikPakAccountsResponse,
 } from '../api/types';
@@ -28,6 +27,7 @@ import {
 import { formatBytes, formatSpeed } from '../lib/format';
 import { getSettingValue } from '../lib/settingsPatch';
 import type { ViewKey } from '../lib/routes';
+import type { MediaScanResponse } from './mediaArchiveModel';
 
 export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void }) {
   const queryClient = useQueryClient();
@@ -59,7 +59,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
 
   const failedMediaQuery = useQuery({
     queryKey: ['media-scan-failed'],
-    queryFn: () => api.get<MediaScanResponse>('/api/media/scan?items_limit=50'),
+    queryFn: () => api.get<MediaScanResponse>('/api/media/scan?items_limit=50&orphans_limit=1'),
     refetchInterval: 30000,
   });
 
@@ -79,14 +79,12 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
   const stats = statsQuery.data;
 
   const activeTasks = tasks.filter((t) => t.status === 'running' || t.status === 'pending');
-  const failedItems = (failedMediaQuery.data?.items ?? []).filter(
-    (it) => it.status === 'failure' || it.can_retry,
-  );
+  const failedItems = (failedMediaQuery.data?.transfer_items.items ?? []).filter((it) => it.status === 'failure');
   const failedItemCount = taskStats?.failed_items ?? failedItems.length;
 
   const settingsData = (settingsQuery.data?.settings ?? {}) as Record<string, unknown>;
   const activeRemote =
-    accountsQuery.data?.active_remote ||
+    accountsQuery.data?.active ||
     String(getSettingValue(settingsData, 'global.target_profiles.pikpak.archive.remote', '') || '') ||
     'pikpak';
 
@@ -98,7 +96,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
   const maxChannelTotal = Math.max(1, ...chartRows.map((r) => r.total));
 
   async function handleQuickRetryAll() {
-    const ids = failedItems.filter((i) => i.can_retry !== false).map((i) => i.item_id).slice(0, 50);
+    const ids = failedItems.map((i) => i.item_id);
     if (!ids.length) {
       onNavigate('media');
       return;

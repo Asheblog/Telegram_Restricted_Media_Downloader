@@ -1,4 +1,5 @@
 # coding=UTF-8
+import gzip
 import http.client
 import json
 import sys
@@ -11,6 +12,7 @@ install_pyrogram_stub()
 _ORIGINAL_ARGV = sys.argv
 sys.argv = [_ORIGINAL_ARGV[0]]
 
+from module.adapters.webui import static_assets
 from module.adapters.webui.contracts import is_spa_page_path
 from module.adapters.webui.server import WebUiServer
 
@@ -103,6 +105,33 @@ class WebUiSpaRoutingCase(unittest.TestCase):
             self.assertIn('login', body.lower())
             self.assertIn('id="root"', body)
             conn.close()
+        finally:
+            server.stop()
+
+    def test_cacheable_bundle_varies_by_acceptable_encoding(self):
+        asset = next(static_assets.ASSETS_DIR.glob('*.js'))
+        server = self._server()
+        server.start(open_browser=False)
+        try:
+            for encoding, compressed in (
+                ('gzip;q=0, *;q=1', False),
+                ('x-gzip-other', False),
+                ('gzip', True),
+                ('br, GZIP;q=0.5', True),
+                ('*;q=0.5', True),
+            ):
+                with self.subTest(encoding=encoding):
+                    conn = http.client.HTTPConnection(server.host, server.port, timeout=5)
+                    try:
+                        conn.request('GET', f'/assets/{asset.name}', headers={'Accept-Encoding': encoding})
+                        response = conn.getresponse()
+                        body = response.read()
+                        self.assertEqual(200, response.status)
+                        self.assertEqual('gzip' if compressed else None, response.getheader('Content-Encoding'))
+                        self.assertEqual('accept-encoding', response.getheader('Vary', '').lower())
+                        self.assertEqual(asset.read_bytes(), gzip.decompress(body) if compressed else body)
+                    finally:
+                        conn.close()
         finally:
             server.stop()
 

@@ -1,23 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  RefreshCw,
-  Trash2,
-  RotateCcw,
-  Play,
-  Square,
-  Scan,
-  Sparkles,
-} from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { RefreshCw, Trash2, RotateCcw, Square, Scan, Sparkles } from 'lucide-react';
 import { api } from '../api/client';
-import type {
-  MediaScanResponse,
-  MediaItemEntry,
-  DownloadRecordsResponse,
-  ArchiveAuthorChannel,
-  ArchiveAuthorJob,
-  ArchivePlanMove,
-} from '../api/types';
+import type { DownloadRecordsResponse } from '../api/types';
 import {
   Button,
   Card,
@@ -27,20 +12,98 @@ import {
   Checkbox,
   ProgressBar,
   EmptyState,
+  Modal,
   useToast,
 } from '../components/ui';
 import { formatBytes, formatTime, compactSourceLink } from '../lib/format';
+import {
+  ARCHIVE_ACTION_LABELS,
+  ARCHIVE_BUCKETS,
+  ARCHIVE_PAGE_SIZE,
+  MEDIA_PAGE_SIZE,
+  archiveBucketCount,
+  archivePlanQuery,
+  mediaCleanupSummary,
+  mediaItemPaths,
+  mediaScanQuery,
+  isMissingPlanError,
+  retryResultNotice,
+  type ArchiveJobResponse,
+  type ArchivePlanResponse,
+  type MediaCleanupResult,
+  type MediaScanResponse,
+  type RetryMediaItemsResult,
+} from './mediaArchiveModel';
 
 type MediaTab = 'media' | 'records' | 'archive';
+
+function archiveTotalCount(summary: Record<string, number> | undefined): number {
+  const data = summary || {};
+  return (
+    Number(data.move || 0) +
+    Number(data.needs_confirm || 0) +
+    Number(data.needs_review || 0) +
+    Number(data.skip_already || 0) +
+    Number(data.skip_nested || 0) +
+    Number(data.skip_invalid || 0)
+  );
+}
+
+function jobStatusKind(status: string | null | undefined): 'archive' | 'completed' | 'failed' | 'paused' | 'queued' {
+  if (status === 'running') return 'archive';
+  if (status === 'pending') return 'queued';
+  if (status === 'completed' || status === 'success') return 'completed';
+  if (status === 'failure') return 'failed';
+  return 'paused';
+}
+
+function PageBar({
+  offset,
+  pageSize,
+  shown,
+  total,
+  onPrev,
+  onNext,
+}: {
+  offset: number;
+  pageSize: number;
+  shown: number;
+  total: number;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  return (
+    <div className="px-4 py-3 border-t border-line flex flex-wrap items-center justify-between gap-2 text-[12px] text-secondary">
+      <span>
+        {total > 0 ? `${offset + 1}–${Math.min(offset + shown, total)}` : '0'} 条，共 {total} 条
+      </span>
+      <div className="flex gap-2">
+        <Button size="sm" variant="secondary" disabled={offset <= 0} onClick={onPrev}>
+          上一页
+        </Button>
+        <Button size="sm" variant="secondary" disabled={offset + pageSize >= total} onClick={onNext}>
+          下一页
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaTab }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
   const [tab, setTab] = useState<MediaTab>(initialTab);
 
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
   // Media Management state
   const [selectedItemIds, setSelectedItemIds] = useState<Set<number>>(new Set());
   const [selectedOrphans, setSelectedOrphans] = useState<Set<string>>(new Set());
+  const [itemsPage, setItemsPage] = useState(0);
+  const [orphansPage, setOrphansPage] = useState(0);
+  const [cleanupConfirmOpen, setCleanupConfirmOpen] = useState(false);
 
   // Download records pagination
   const [recOffset, setRecOffset] = useState(0);
@@ -49,10 +112,15 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
   // Archive Author state
   const [selectedChannel, setSelectedChannel] = useState('');
   const [onlyUnmatched, setOnlyUnmatched] = useState(false);
+  const [planBucket, setPlanBucket] = useState('executable');
+  const [planOffset, setPlanOffset] = useState(0);
+  const [planStale, setPlanStale] = useState(false);
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
 
   const mediaQuery = useQuery({
-    queryKey: ['media-scan'],
-    queryFn: () => api.get<MediaScanResponse>('/api/media/scan?items_limit=100&orphans_limit=100'),
+    queryKey: ['media-scan', itemsPage, orphansPage],
+    queryFn: () =>
+      api.get<MediaScanResponse>(mediaScanQuery(itemsPage * MEDIA_PAGE_SIZE, orphansPage * MEDIA_PAGE_SIZE)),
     refetchInterval: 25000,
   });
 
@@ -71,86 +139,91 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
 
   const channelsQuery = useQuery({
     queryKey: ['archive-author-channels'],
-    queryFn: () => api.get<{ channels: ArchiveAuthorChannel[] }>('/api/archive/author-channels'),
+    queryFn: () => api.get<{ channels: string[] }>('/api/archive/author-channels'),
     enabled: tab === 'archive',
   });
 
   const activeJobQuery = useQuery({
     queryKey: ['archive-author-job', selectedChannel],
     queryFn: () =>
-      api.get<ArchiveAuthorJob>(
+      api.get<ArchiveJobResponse>(
         selectedChannel
           ? `/api/archive/author-job?active=1&channel_folder=${encodeURIComponent(selectedChannel)}`
           : '/api/archive/author-job?active=1',
       ),
     enabled: tab === 'archive',
-    refetchInterval: 5000,
+    refetchInterval: (query) => {
+      const status = (query.state.data as ArchiveJobResponse | undefined)?.status;
+      return status === 'running' || status === 'pending' ? 2500 : 5000;
+    },
   });
 
   const planQuery = useQuery({
-    queryKey: ['archive-author-plan', selectedChannel],
-    queryFn: () =>
-      api.get<{ moves?: ArchivePlanMove[]; items?: ArchivePlanMove[] }>(
-        `/api/archive/author-plan-moves?channel_folder=${encodeURIComponent(selectedChannel)}&offset=0&limit=100`,
-      ),
-    enabled: tab === 'archive' && Boolean(selectedChannel),
+    queryKey: ['archive-author-plan', selectedChannel, planBucket, planOffset],
+    queryFn: () => api.get<ArchivePlanResponse>(archivePlanQuery(selectedChannel, planBucket, planOffset)),
+    enabled: tab === 'archive' && Boolean(selectedChannel) && !planStale,
     retry: false,
   });
 
+  const applyActiveJob = (job: ArchiveJobResponse) => {
+    queryClient.setQueryData(['archive-author-job', selectedChannel], job);
+    void queryClient.invalidateQueries({ queryKey: ['archive-author-job'] });
+  };
+
   const scanArchiveMutation = useMutation({
     mutationFn: () =>
-      api.post<ArchiveAuthorJob>('/api/archive/author-scan', { channel_folder: selectedChannel }),
-    onSuccess: () => {
+      api.post<ArchiveJobResponse>('/api/archive/author-scan', { channel_folder: selectedChannel }),
+    onSuccess: (job) => {
       notify('已启动网盘目录扫描', 'success');
-      void queryClient.invalidateQueries({ queryKey: ['archive-author-job'] });
+      setPlanStale(true);
+      applyActiveJob(job);
     },
     onError: (e: Error) => notify(e.message, 'error'),
   });
 
   const resolveArchiveMutation = useMutation({
     mutationFn: () =>
-      api.post('/api/archive/author-resolve', {
+      api.post<ArchiveJobResponse>('/api/archive/author-resolve', {
         channel_folder: selectedChannel,
-        scope: onlyUnmatched ? 'unmatched' : 'all',
+        scope: onlyUnmatched ? 'unresolved' : 'all',
       }),
-    onSuccess: () => {
+    onSuccess: (job) => {
       notify('已重新解析作者匹配', 'success');
-      void queryClient.invalidateQueries({ queryKey: ['archive-author-job'] });
-      void queryClient.invalidateQueries({ queryKey: ['archive-author-plan'] });
+      setPlanStale(true);
+      applyActiveJob(job);
     },
     onError: (e: Error) => notify(e.message, 'error'),
   });
 
   const executeArchiveMutation = useMutation({
     mutationFn: () =>
-      api.post<ArchiveAuthorJob>('/api/archive/author-reorganize', {
+      api.post<ArchiveJobResponse>('/api/archive/author-reorganize', {
         channel_folder: selectedChannel,
         mode: 'all',
       }),
-    onSuccess: () => {
+    onSuccess: (job) => {
+      setArchiveConfirmOpen(false);
       notify('归档整理任务已启动', 'success');
-      void queryClient.invalidateQueries({ queryKey: ['archive-author-job'] });
+      applyActiveJob(job);
     },
     onError: (e: Error) => notify(e.message, 'error'),
   });
 
   const stopArchiveMutation = useMutation({
-    mutationFn: (jobId: string) => api.post('/api/archive/author-job/stop', { job_id: jobId }),
-    onSuccess: () => {
+    mutationFn: (jobId: string) => api.post<ArchiveJobResponse>('/api/archive/author-job/stop', { job_id: jobId }),
+    onSuccess: (job) => {
       notify('已发送停止指令', 'info');
+      queryClient.setQueryData(['archive-author-job', selectedChannel], job);
       void queryClient.invalidateQueries({ queryKey: ['archive-author-job'] });
     },
     onError: (e: Error) => notify(e.message, 'error'),
   });
 
   const retryMutation = useMutation({
-    mutationFn: (itemIds: number[]) => api.post('/api/media/retry', { item_ids: itemIds }),
+    mutationFn: (itemIds: number[]) => api.post<RetryMediaItemsResult>('/api/media/retry', { item_ids: itemIds }),
     onSuccess: (res) => {
-      const retried = (res as { retried_items?: number })?.retried_items;
-      notify(
-        retried !== undefined ? `已重试 ${retried} 个失败项` : '已触发失败项重试',
-        'success',
-      );
+      const notice = retryResultNotice(res);
+      notify(notice.message, notice.kind);
       setSelectedItemIds(new Set());
       void queryClient.invalidateQueries({ queryKey: ['media-scan'] });
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
@@ -160,11 +233,15 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
 
   const cleanupMutation = useMutation({
     mutationFn: (payload: { item_ids: number[]; file_paths: string[] }) =>
-      api.post('/api/media/cleanup', payload),
-    onSuccess: () => {
-      notify('选中文件清理完成', 'success');
+      api.post<MediaCleanupResult>('/api/media/cleanup', payload),
+    onSuccess: (res) => {
+      setCleanupConfirmOpen(false);
+      const summary = mediaCleanupSummary(res);
+      notify(summary.message, summary.kind);
       setSelectedItemIds(new Set());
       setSelectedOrphans(new Set());
+      setItemsPage(0);
+      setOrphansPage(0);
       void queryClient.invalidateQueries({ queryKey: ['media-scan'] });
       void queryClient.invalidateQueries({ queryKey: ['cleanup-logs'] });
     },
@@ -180,34 +257,84 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
     onError: (e: Error) => notify(e.message, 'error'),
   });
 
-  const allItems = mediaQuery.data?.items ?? [];
-  const orphans = mediaQuery.data?.orphans ?? [];
-  const retryableItems = useMemo(
-    () => allItems.filter((it) => it.can_retry !== false && (it.status === 'failure' || it.error_message)),
-    [allItems],
-  );
-  const cleanableItems = useMemo(
-    () => allItems.filter((it) => it.can_cleanup !== false),
-    [allItems],
-  );
-  const totalCleanableSize = Number(mediaQuery.data?.total_cleanable_size ?? 0);
+  const itemsData = mediaQuery.data?.transfer_items;
+  const orphanData = mediaQuery.data?.orphan_files;
+  const allItems = itemsData?.items ?? [];
+  const orphans = orphanData?.files ?? [];
+  const itemsTotal = itemsData?.total_count ?? 0;
+  const orphansTotal = orphanData?.total_count ?? 0;
 
+  const retryableItems = useMemo(() => allItems.filter((it) => it.status === 'failure'), [allItems]);
+  const cleanableItems = useMemo(
+    () => allItems.filter((it) => it.file_exists === true && mediaItemPaths(it).length > 0),
+    [allItems],
+  );
+  const selectedCleanableIds = useMemo(
+    () => Array.from(selectedItemIds).filter((id) => cleanableItems.some((it) => it.item_id === id)),
+    [selectedItemIds, cleanableItems],
+  );
   const selectedRetryingIds = useMemo(
-    () => Array.from(selectedItemIds).filter((id) => retryableItems.some((r) => r.item_id === id)),
+    () => Array.from(selectedItemIds).filter((id) => retryableItems.some((it) => it.item_id === id)),
     [selectedItemIds, retryableItems],
   );
+  const selectedOrphanPaths = useMemo(
+    () => Array.from(selectedOrphans).filter((path) => orphans.some((o) => o.path === path)),
+    [selectedOrphans, orphans],
+  );
 
-  const channels = channelsQuery.data?.channels ?? [];
-  const activeJob = activeJobQuery.data;
-  const jobId = activeJob?.job_id || activeJob?.id || '';
+  const selectedCleanupCount = selectedCleanableIds.length + selectedOrphanPaths.length;
+  const selectedCleanupSize = useMemo(() => {
+    const itemSize = cleanableItems
+      .filter((it) => selectedCleanableIds.includes(it.item_id))
+      .reduce((sum, it) => sum + Number(it.file_size || 0), 0);
+    const orphanSize = orphans
+      .filter((o) => selectedOrphanPaths.includes(o.path))
+      .reduce((sum, o) => sum + Number(o.size || 0), 0);
+    return itemSize + orphanSize;
+  }, [cleanableItems, selectedCleanableIds, orphans, selectedOrphanPaths]);
+
+  const channels: string[] = channelsQuery.data?.channels ?? [];
+  const activeJob = activeJobQuery.data?.id ? activeJobQuery.data : null;
+  const jobId = activeJob?.id || '';
   const isJobRunning = activeJob?.status === 'running' || activeJob?.status === 'pending';
-  const planMoves = planQuery.data?.moves ?? planQuery.data?.items ?? [];
+  const canStopJob = activeJob?.can_stop === true && activeJob?.status === 'running';
+  const planData = planStale ? undefined : planQuery.data;
+  const planMoves = planData?.items ?? [];
+  const planTotal = planData?.total ?? 0;
+  const planSummary = planData?.summary;
+  const executableCount = archiveBucketCount(planSummary, 'executable');
+  const confirmCount = Number(planSummary?.needs_confirm || 0);
+  const moveCount = Number(planSummary?.move || 0);
+  const selectedCount = selectedItemIds.size + selectedOrphans.size;
+  const activeJobId = activeJob?.id || '';
+  const activeJobKind = activeJob?.kind || '';
+  const activeJobStatus = activeJob?.status || '';
+  const planJobFinished =
+    Boolean(activeJobId) &&
+    (activeJobStatus === 'success' || activeJobStatus === 'failure' || activeJobStatus === 'stopped');
 
   useEffect(() => {
-    if (tab === 'archive' && selectedChannel && activeJob?.status === 'success') {
-      void queryClient.invalidateQueries({ queryKey: ['archive-author-plan'] });
+    if (!planJobFinished) return;
+    if (activeJobKind === 'scan' || activeJobKind === 'resolve') {
+      if (activeJobStatus !== 'success') {
+        setPlanStale(false);
+        return;
+      }
+      setPlanStale(false);
+      queryClient.removeQueries({ queryKey: ['archive-author-plan', selectedChannel] });
+      void queryClient.invalidateQueries({ queryKey: ['archive-author-plan', selectedChannel] });
+      return;
     }
-  }, [activeJob?.id, activeJob?.status, selectedChannel, tab, queryClient]);
+    // A successful reorganize consumes the plan; never submit the same snapshot twice.
+    if (activeJobKind === 'reorganize' && activeJobStatus === 'success') {
+      setPlanStale(true);
+    }
+  }, [planJobFinished, activeJobKind, activeJobStatus, activeJobId, selectedChannel, queryClient]);
+
+  useEffect(() => {
+    setSelectedItemIds(new Set());
+    setSelectedOrphans(new Set());
+  }, [itemsPage, orphansPage]);
 
   function toggleItem(id: number) {
     setSelectedItemIds((prev) => {
@@ -228,32 +355,48 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
   }
 
   function selectAllFailed() {
-    const failed = allItems.filter((it) => it.status === 'failure' || it.can_retry).map((it) => it.item_id);
-    setSelectedItemIds(new Set(failed));
+    setSelectedItemIds(new Set(retryableItems.map((it) => it.item_id)));
   }
 
   function handleRetrySelected() {
-    const ids = selectedRetryingIds.length ? selectedRetryingIds : retryableItems.map((r) => r.item_id);
-    if (!ids.length) {
-      notify('当前没有可重试的失败项', 'info');
+    if (!selectedRetryingIds.length) {
+      notify('请先勾选可重试的失败项', 'info');
       return;
     }
-    retryMutation.mutate(ids);
+    retryMutation.mutate(selectedRetryingIds);
   }
 
   function handleCleanupSelected() {
-    const itemIds = Array.from(selectedItemIds).filter((id) =>
-      cleanableItems.some((c) => c.item_id === id),
-    );
-    const filePaths = Array.from(selectedOrphans);
-    if (!itemIds.length && !filePaths.length) {
+    if (!selectedCleanupCount) {
       notify('请先勾选要清理的文件或遗留文件', 'warning');
       return;
     }
-    cleanupMutation.mutate({ item_ids: itemIds, file_paths: filePaths });
+    setCleanupConfirmOpen(true);
   }
 
-  const hasBatchSelection = selectedItemIds.size > 0 || selectedOrphans.size > 0;
+  function confirmCleanup() {
+    cleanupMutation.mutate({ item_ids: selectedCleanableIds, file_paths: selectedOrphanPaths });
+  }
+
+  function selectChannel(channel: string) {
+    setSelectedChannel(channel);
+    setPlanBucket('executable');
+    setPlanOffset(0);
+    setPlanStale(false);
+  }
+
+  function selectBucket(nextBucket: string) {
+    setPlanBucket(nextBucket);
+    setPlanOffset(0);
+  }
+
+  function openArchiveConfirm() {
+    if (!selectedChannel || !planData || executableCount <= 0 || isJobRunning) {
+      notify('当前没有可执行的迁移计划；请先完成扫描并核对计划', 'warning');
+      return;
+    }
+    setArchiveConfirmOpen(true);
+  }
 
   return (
     <div className="space-y-4">
@@ -266,34 +409,45 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={() => void mediaQuery.refetch()}>
+          <Button
+            variant="secondary"
+            disabled={mediaQuery.isFetching}
+            onClick={() => {
+              setItemsPage(0);
+              setOrphansPage(0);
+              void mediaQuery.refetch();
+            }}
+          >
             <RefreshCw className="w-3.5 h-3.5" />
             扫描可清理文件
           </Button>
           <Button
             variant="danger"
-            disabled={cleanupMutation.isPending}
+            disabled={cleanupMutation.isPending || selectedCleanupCount === 0}
             onClick={handleCleanupSelected}
           >
             <Trash2 className="w-3.5 h-3.5" />
-            清理选中 ({selectedItemIds.size + selectedOrphans.size})
+            清理选中 ({selectedCleanupCount})
           </Button>
           <Button
             variant="primary"
-            disabled={retryMutation.isPending}
+            disabled={retryMutation.isPending || selectedRetryingIds.length === 0}
             onClick={handleRetrySelected}
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            重试选中失败项 ({selectedRetryingIds.length || retryableItems.length})
+            重试选中失败项 ({selectedRetryingIds.length})
           </Button>
         </div>
       </div>
 
       <SegmentedTabs<MediaTab>
         value={tab}
-        onChange={setTab}
+        onChange={(next) => {
+          setTab(next);
+          if (next === 'records') setRecOffset(0);
+        }}
         items={[
-          { key: 'media', label: '媒体管理与失败重试', badge: allItems.length },
+          { key: 'media', label: '媒体管理与失败重试', badge: mediaQuery.data?.total_count },
           { key: 'records', label: '下载记录' },
           { key: 'archive', label: 'PikPak 归档整理' },
         ]}
@@ -304,17 +458,19 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
           {/* Metric Strip */}
           <Card className="flex flex-wrap items-center gap-x-7 gap-y-2 py-3">
             <div className="flex items-center gap-2">
-              <span className="text-[12px] text-secondary">可清理文件</span>
-              <span className="text-[13px] font-semibold text-primary mono">{cleanableItems.length} 个</span>
+              <span className="text-[12px] text-secondary">可扫描文件</span>
+              <span className="text-[13px] font-semibold text-primary mono">
+                {mediaQuery.data?.total_count ?? 0} 个
+              </span>
             </div>
             <div className="flex items-center gap-2">
               <span className="text-[12px] text-secondary">总占用大小</span>
               <span className="text-[13px] font-semibold text-accent mono">
-                {formatBytes(totalCleanableSize || cleanableItems.reduce((s, it) => s + Number(it.file_size || 0), 0))}
+                {formatBytes(mediaQuery.data?.total_size ?? 0)}
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-[12px] text-secondary">失败待重试</span>
+              <span className="text-[12px] text-secondary">失败待重试（本页）</span>
               <span className="text-[13px] font-semibold text-[var(--color-status-danger-text)] mono">
                 {retryableItems.length} 项
               </span>
@@ -327,25 +483,39 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
             </div>
           </Card>
 
+          {mediaQuery.isError && (
+            <Card className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-[var(--color-status-danger-text)]">
+              <span>扫描失败：{(mediaQuery.error as Error).message}</span>
+              <Button size="sm" variant="secondary" onClick={() => void mediaQuery.refetch()}>
+                重试扫描
+              </Button>
+            </Card>
+          )}
+
           {/* Media Table Card */}
           <Card padded={false} className="overflow-hidden">
             <div className="px-4 py-2.5 border-b border-line flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold text-primary">转存任务文件</span>
+              <span className="text-[13px] font-semibold text-primary">
+                转存任务文件（本页 {allItems.length} / 共 {itemsTotal}）
+              </span>
               <div className="flex items-center gap-3">
                 <button
                   type="button"
                   onClick={selectAllFailed}
-                  className="text-[12px] text-accent hover:underline cursor-pointer"
+                  disabled={retryableItems.length === 0}
+                  className="text-[12px] text-accent hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  全选失败项 ({retryableItems.length})
+                  全选本页失败项 ({retryableItems.length})
                 </button>
                 {selectedItemIds.size > 0 && (
-                  <span className="text-[12px] text-secondary">已选 {selectedItemIds.size} 项</span>
+                  <span className="text-[12px] text-secondary">已选 {selectedCount} 项</span>
                 )}
               </div>
             </div>
 
-            {allItems.length === 0 ? (
+            {mediaQuery.isLoading ? (
+              <div className="py-12 text-center text-[13px] text-muted">正在扫描…</div>
+            ) : allItems.length === 0 ? (
               <EmptyState
                 title="暂无可扫描的媒体文件"
                 description="执行转存或下载任务后，可在此清理本地缓存与重试失败项。"
@@ -354,8 +524,7 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
               <div className="divide-y divide-line-subtle">
                 {allItems.map((item) => {
                   const checked = selectedItemIds.has(item.item_id);
-                  const isFailed = item.status === 'failure' || Boolean(item.error_message);
-                  const canRetry = item.can_retry !== false && isFailed;
+                  const failed = item.status === 'failure';
                   return (
                     <div
                       key={item.item_id}
@@ -368,7 +537,7 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
                           <Checkbox
                             checked={checked}
                             onChange={() => toggleItem(item.item_id)}
-                            label="选择文件"
+                            label={`选择文件 ${item.file_name || item.item_id}`}
                           />
                         </div>
                         <div className="min-w-0 flex-1">
@@ -403,13 +572,14 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
                       </div>
 
                       <div className="flex items-center justify-end gap-1.5 shrink-0">
-                        {canRetry && (
+                        {failed && (
                           <Button
                             size="sm"
                             variant="secondary"
                             disabled={retryMutation.isPending}
                             onClick={() => retryMutation.mutate([item.item_id])}
                           >
+                            <RotateCcw className="w-3 h-3" />
                             重试
                           </Button>
                         )}
@@ -419,33 +589,57 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
                 })}
               </div>
             )}
+            <PageBar
+              offset={itemsPage * MEDIA_PAGE_SIZE}
+              pageSize={MEDIA_PAGE_SIZE}
+              shown={allItems.length}
+              total={itemsTotal}
+              onPrev={() => setItemsPage((p) => Math.max(0, p - 1))}
+              onNext={() => setItemsPage((p) => p + 1)}
+            />
           </Card>
 
           {/* Orphan Files Section */}
-          {orphans.length > 0 && (
-            <Card className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-[14px] font-semibold">遗留文件 ({orphans.length})</h3>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => setSelectedOrphans(new Set(orphans.map((o) => o.file_path)))}
-                >
-                  全选遗留文件
-                </Button>
+          {orphansTotal > 0 && (
+            <Card padded={false} className="overflow-hidden">
+              <div className="px-4 py-3 border-b border-line flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[14px] font-semibold">
+                  遗留文件（{orphansTotal} 个共 {formatBytes(orphanData?.total_size ?? 0)}）
+                </h3>
+                <div className="flex items-center gap-3">
+                  {selectedOrphanPaths.length > 0 && (
+                    <span className="text-[12px] text-secondary">已选 {selectedOrphanPaths.length} 项</span>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => setSelectedOrphans(new Set(orphans.map((o) => o.path)))}
+                  >
+                    全选本页遗留文件 ({orphans.length})
+                  </Button>
+                </div>
               </div>
-              <div className="space-y-1.5">
+              <div className="space-y-1.5 p-3">
                 {orphans.map((o) => (
-                  <div key={o.file_path} className="flex items-center gap-2.5 rounded-[8px] bg-subtle px-3 py-2 text-[12px]">
+                  <div key={o.path} className="flex items-center gap-2.5 rounded-[8px] bg-subtle px-3 py-2 text-[12px]">
                     <Checkbox
-                      checked={selectedOrphans.has(o.file_path)}
-                      onChange={() => toggleOrphan(o.file_path)}
+                      checked={selectedOrphans.has(o.path)}
+                      onChange={() => toggleOrphan(o.path)}
+                      label={`选择遗留文件 ${o.path}`}
                     />
-                    <span className="mono text-primary truncate flex-1">{o.file_path}</span>
-                    <span className="mono text-muted shrink-0">{formatBytes(o.file_size)}</span>
+                    <span className="mono text-primary truncate flex-1" title={o.path}>{o.path}</span>
+                    <span className="mono text-muted shrink-0">{formatBytes(o.size)}</span>
                   </div>
                 ))}
               </div>
+              <PageBar
+                offset={orphansPage * MEDIA_PAGE_SIZE}
+                pageSize={MEDIA_PAGE_SIZE}
+                shown={orphans.length}
+                total={orphansTotal}
+                onPrev={() => setOrphansPage((p) => Math.max(0, p - 1))}
+                onNext={() => setOrphansPage((p) => p + 1)}
+              />
             </Card>
           )}
 
@@ -467,11 +661,9 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
           )}
 
           {/* Mobile & Desktop Sticky Batch Action Bar */}
-          {hasBatchSelection && (
+          {selectedCount > 0 && (
             <div className="fixed lg:sticky bottom-[64px] lg:bottom-4 inset-x-0 z-30 mx-3 lg:mx-0 rounded-[10px] border border-line bg-surface px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2">
-              <span className="text-[13px] font-medium">
-                已选 {selectedItemIds.size + selectedOrphans.size} 项
-              </span>
+              <span className="text-[13px] font-medium">已选 {selectedCount} 项</span>
               <div className="flex items-center gap-2">
                 <Button
                   size="sm"
@@ -483,14 +675,14 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
                 >
                   取消
                 </Button>
-                <Button size="sm" variant="danger" disabled={cleanupMutation.isPending} onClick={handleCleanupSelected}>
-                  清理选中
+                <Button size="sm" variant="danger" disabled={cleanupMutation.isPending || selectedCleanupCount === 0} onClick={handleCleanupSelected}>
+                  清理选中 ({selectedCleanupCount})
                 </Button>
                 <Button
                   size="sm"
                   variant="primary"
                   disabled={retryMutation.isPending || selectedRetryingIds.length === 0}
-                  onClick={() => retryMutation.mutate(selectedRetryingIds)}
+                  onClick={handleRetrySelected}
                 >
                   重试失败 ({selectedRetryingIds.length})
                 </Button>
@@ -515,9 +707,7 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
               清空记录
             </Button>
           </div>
-          {(recordsQuery.data?.records ?? []).length === 0 ? (
-            <EmptyState title="暂无下载记录" />
-          ) : (
+          {recordsQuery.data?.records?.length ? (
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
                 <thead>
@@ -544,30 +734,17 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
                 </tbody>
               </table>
             </div>
+          ) : (
+            <div className="py-10 text-center text-[13px] text-muted">{recordsQuery.isLoading ? '加载中…' : '暂无下载记录'}</div>
           )}
-          <div className="px-4 py-3 border-t border-line flex items-center justify-between text-[12px] text-secondary">
-            <span>
-              第 {recOffset + 1} – {Math.min(recOffset + recLimit, recordsQuery.data?.total ?? 0)} 条
-            </span>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={recOffset <= 0}
-                onClick={() => setRecOffset((o) => Math.max(0, o - recLimit))}
-              >
-                上一页
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={recOffset + recLimit >= (recordsQuery.data?.total ?? 0)}
-                onClick={() => setRecOffset((o) => o + recLimit)}
-              >
-                下一页
-              </Button>
-            </div>
-          </div>
+          <PageBar
+            offset={recOffset}
+            pageSize={recLimit}
+            shown={recordsQuery.data?.records?.length ?? 0}
+            total={recordsQuery.data?.total ?? 0}
+            onPrev={() => setRecOffset((o) => Math.max(0, o - recLimit))}
+            onNext={() => setRecOffset((o) => o + recLimit)}
+          />
         </Card>
       )}
 
@@ -577,25 +754,26 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
             <div className="flex flex-wrap items-center gap-2.5">
               <Select
                 value={selectedChannel}
-                onChange={(e) => setSelectedChannel(e.target.value)}
+                onChange={(e) => selectChannel(e.target.value)}
+                aria-label="选择频道文件夹"
                 className="w-full sm:w-[280px]"
               >
                 <option value="">选择频道文件夹</option>
-                {channels.map((ch) => (
-                  <option key={ch.channel_folder} value={ch.channel_folder}>
-                    {ch.channel_folder} ({ch.total_files ?? 0} 文件)
+                {channels.map((channel) => (
+                  <option key={channel} value={channel}>
+                    {channel}
                   </option>
                 ))}
               </Select>
               <label className="inline-flex items-center gap-1.5 text-[12px] text-secondary cursor-pointer">
-                <Checkbox checked={onlyUnmatched} onChange={setOnlyUnmatched} />
+                <Checkbox checked={onlyUnmatched} onChange={setOnlyUnmatched} label="仅解析未识别作者" />
                 仅解析未识别
               </label>
               <div className="ml-auto flex flex-wrap gap-2">
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={!selectedChannel || scanArchiveMutation.isPending}
+                  disabled={!selectedChannel || scanArchiveMutation.isPending || isJobRunning}
                   onClick={() => scanArchiveMutation.mutate()}
                 >
                   <Scan className="w-3.5 h-3.5" />
@@ -604,7 +782,7 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={!selectedChannel || resolveArchiveMutation.isPending}
+                  disabled={!selectedChannel || resolveArchiveMutation.isPending || isJobRunning}
                   onClick={() => resolveArchiveMutation.mutate()}
                 >
                   <Sparkles className="w-3.5 h-3.5" />
@@ -613,15 +791,22 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={!selectedChannel || executeArchiveMutation.isPending || isJobRunning}
-                  onClick={() => executeArchiveMutation.mutate()}
+                  disabled={
+                    !selectedChannel ||
+                    executeArchiveMutation.isPending ||
+                    isJobRunning ||
+                    !planData ||
+                    executableCount <= 0
+                  }
+                  onClick={openArchiveConfirm}
                 >
-                  全部迁移
+                  执行迁移 ({executableCount})
                 </Button>
-                {isJobRunning && jobId && (
+                {canStopJob && jobId && (
                   <Button
                     size="sm"
                     variant="danger"
+                    disabled={stopArchiveMutation.isPending}
                     onClick={() => stopArchiveMutation.mutate(jobId)}
                   >
                     <Square className="w-3 h-3" />
@@ -631,32 +816,31 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
               </div>
             </div>
 
+            {channelsQuery.isError && (
+              <div className="text-[12px] text-[var(--color-status-danger-text)]">
+                读取频道失败：{(channelsQuery.error as Error).message}
+              </div>
+            )}
+
             {activeJob && (
               <div className="space-y-2 rounded-[8px] bg-subtle p-3">
-                <div className="flex items-center justify-between text-[12px]">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <StatusBadge
-                      kind={
-                        activeJob.status === 'running'
-                          ? 'archive'
-                          : activeJob.status === 'completed' || activeJob.status === 'success'
-                            ? 'completed'
-                            : activeJob.status === 'failure'
-                              ? 'failed'
-                              : 'paused'
+                      kind={jobStatusKind(activeJob.status)}
+                      label={
+                        activeJob.status === 'stopped'
+                          ? '已停止'
+                          : activeJob.phase || activeJob.status || '归档状态'
                       }
-                      label={activeJob.phase || activeJob.status || '归档状态'}
                     />
-                    <span className="text-secondary">{activeJob.message || '就绪'}</span>
+                    <span className="text-secondary break-words">{activeJob.message || '就绪'}</span>
                   </div>
                   <span className="mono text-primary">
-                    {activeJob.current_count ?? 0} / {activeJob.total_count ?? 0} ({activeJob.percent ?? 0}%)
+                    {activeJob.current} / {activeJob.total} ({activeJob.percent}%)
                   </span>
                 </div>
-                <ProgressBar
-                  percent={activeJob.percent ?? 0}
-                  color="var(--color-status-archive-text)"
-                />
+                <ProgressBar percent={activeJob.percent} color="var(--color-status-archive-text)" />
                 {activeJob.error && (
                   <div className="text-[12px] text-[var(--color-status-danger-text)]">{activeJob.error}</div>
                 )}
@@ -664,50 +848,155 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
             )}
           </Card>
 
-          <Card padded={false} className="overflow-hidden">
-            <div className="px-4 py-3 border-b border-line flex items-center justify-between">
-              <span className="text-[13px] font-semibold">迁移计划预览</span>
-              {planMoves.length > 0 && (
-                <span className="mono text-[12px] text-muted">{planMoves.length} 项</span>
-              )}
-            </div>
-            {!selectedChannel ? (
-              <EmptyState title="请先选择频道文件夹" description="支持扫描网盘目录、重新解析作者与批量按作者迁移。" />
-            ) : planMoves.length === 0 ? (
-              <EmptyState title="暂无待迁移计划" description="点击上方「扫描网盘目录 / 重新解析作者」生成迁移计划。" />
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-subtle text-[12px] text-muted">
-                      <th className="py-2 px-3.5 font-normal">主贴 ID</th>
-                      <th className="py-2 px-3 font-normal">识别作者</th>
-                      <th className="py-2 px-3 font-normal">原路径 → 目标路径</th>
-                      <th className="py-2 px-3 font-normal">动作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {planMoves.map((mv, i) => (
-                      <tr key={i} className="border-t border-line-subtle text-[12px]">
-                        <td className="py-2 px-3.5 mono text-accent">#{mv.source_message_id ?? '—'}</td>
-                        <td className="py-2 px-3 font-medium">{mv.author || '未识别'}</td>
-                        <td className="py-2 px-3 mono text-secondary">
-                          {mv.original_path} → {mv.target_path}
-                        </td>
-                        <td className="py-2 px-3">
-                          <StatusBadge kind="archive" label={mv.action || '迁移'} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          {selectedChannel && (
+            <Card padded={false} className="overflow-hidden">
+              <div className="px-4 py-3 border-b border-line space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold">迁移计划预览</span>
+                  {planData && (
+                    <span className="mono text-[12px] text-muted">共 {archiveTotalCount(planSummary)} 项</span>
+                  )}
+                </div>
+                {planData && (
+                  <SegmentedTabs<string>
+                    value={planBucket}
+                    onChange={selectBucket}
+                    items={ARCHIVE_BUCKETS.map((bucket) => ({
+                      key: bucket.key,
+                      label: bucket.label,
+                      badge:
+                        bucket.key === '' ? archiveTotalCount(planSummary) : archiveBucketCount(planSummary, bucket.key),
+                    }))}
+                  />
+                )}
               </div>
-            )}
-          </Card>
+              {planStale ? (
+                <div className="p-6 text-center text-[13px] text-secondary">
+                  {activeJobKind === 'reorganize' && activeJobStatus === 'success'
+                    ? '归档整理已完成，旧迁移计划已失效；请重新扫描网盘目录生成最新计划。'
+                    : '计划已失效，正在等待新的扫描/解析任务完成后刷新；请先完成扫描或重新解析作者。'}
+                </div>
+              ) : planQuery.isLoading ? (
+                <div className="py-10 text-center text-[13px] text-muted">正在加载迁移计划…</div>
+              ) : planQuery.isError ? (
+                isMissingPlanError(planQuery.error) ? (
+                  <EmptyState
+                    title="暂无待迁移计划"
+                    description="请先扫描网盘目录或重新解析作者生成迁移计划。"
+                  />
+                ) : (
+                  <div className="p-4 text-[13px] text-[var(--color-status-danger-text)]">
+                    读取迁移计划失败：{(planQuery.error as Error).message}
+                  </div>
+                )
+              ) : planMoves.length === 0 ? (
+                <EmptyState
+                  title="当前筛选下暂无迁移计划"
+                  description="请先扫描网盘目录或重新解析作者，或切换上方计划分组查看。"
+                />
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-subtle text-[12px] text-muted">
+                        <th className="py-2 px-3.5 font-normal">主贴 ID</th>
+                        <th className="py-2 px-3 font-normal">识别作者</th>
+                        <th className="py-2 px-3 font-normal">识别依据</th>
+                        <th className="py-2 px-3 font-normal">原路径 → 目标路径</th>
+                        <th className="py-2 px-3 font-normal">动作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {planMoves.map((mv, i) => (
+                        <tr key={`${mv.message_id ?? 'row'}-${mv.from_relative}-${i}`} className="border-t border-line-subtle text-[12px]">
+                          <td className="py-2 px-3.5 mono text-accent">#{mv.message_id ?? '—'}</td>
+                          <td className="py-2 px-3 font-medium">{mv.author || '未识别'}</td>
+                          <td className="py-2 px-3 text-secondary">
+                            {mv.resolution_method || '—'}
+                            {mv.matched_tag ? ` · #${mv.matched_tag}` : ''}
+                            {mv.confidence && mv.confidence !== 'none' ? ` (${mv.confidence})` : ''}
+                          </td>
+                          <td className="py-2 px-3 mono text-secondary break-all">
+                            {mv.from_relative || '—'} → {mv.to_relative || '—'}
+                          </td>
+                          <td className="py-2 px-3">
+                            <StatusBadge kind="archive" label={ARCHIVE_ACTION_LABELS[mv.action] || mv.action || '迁移'} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              <PageBar
+                offset={planOffset}
+                pageSize={ARCHIVE_PAGE_SIZE}
+                shown={planMoves.length}
+                total={planTotal}
+                onPrev={() => setPlanOffset((offset) => Math.max(0, offset - ARCHIVE_PAGE_SIZE))}
+                onNext={() => setPlanOffset((offset) => offset + ARCHIVE_PAGE_SIZE)}
+              />
+            </Card>
+          )}
         </div>
       )}
+
+      <Modal
+        open={cleanupConfirmOpen}
+        title="确认清理本地文件"
+        onClose={() => setCleanupConfirmOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCleanupConfirmOpen(false)}>
+              取消
+            </Button>
+            <Button variant="danger" disabled={cleanupMutation.isPending} onClick={confirmCleanup}>
+              确认清理 ({selectedCleanupCount})
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-primary leading-6">
+          将永久删除 {selectedCleanableIds.length} 个转存任务文件和 {selectedOrphanPaths.length} 个遗留文件，约{' '}
+          {formatBytes(selectedCleanupSize)}。此操作不可撤销。
+        </p>
+        <p className="text-[12px] text-secondary leading-5">
+          只会删除当前扫描结果中已勾选且仍存在的本地文件，不会修改远端网盘内容。
+        </p>
+      </Modal>
+
+      <Modal
+        open={archiveConfirmOpen}
+        title="确认执行作者归档迁移"
+        onClose={() => setArchiveConfirmOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setArchiveConfirmOpen(false)}>
+              取消
+            </Button>
+            <Button
+              variant="primary"
+              disabled={executeArchiveMutation.isPending || executableCount <= 0 || isJobRunning}
+              onClick={() => executeArchiveMutation.mutate()}
+            >
+              确认迁移 ({executableCount})
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-primary leading-6">
+          频道「{selectedChannel}」将按当前计划迁移 {executableCount} 个目录，其中自动迁移 {moveCount} 项、需确认{' '}
+          {confirmCount} 项。
+        </p>
+        {confirmCount > 0 && (
+          <p className="text-[12px] text-[var(--color-status-warning-text)] leading-5">
+            「需确认」条目通常来自标签模糊匹配；建议先在下方筛选并核对其作者与目标路径再执行。
+          </p>
+        )}
+        <p className="text-[12px] text-secondary leading-5">
+          迁移会移动网盘中的目录；执行后可停止，重启或再次执行可续跑。
+        </p>
+      </Modal>
     </div>
   );
 }
-
-export type { MediaItemEntry, Play };

@@ -8,7 +8,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api, clientTzOffsetMinutes } from '../api/client';
-import type { SystemLogModel, SystemLogsResponse } from '../api/types';
+import type { SystemLogModel } from '../api/types';
 import {
   Button,
   Card,
@@ -22,6 +22,20 @@ import {
 } from '../components/ui';
 import { formatTime, safeJsonPretty } from '../lib/format';
 
+const PAGE_SIZE = 100;
+
+interface LogRecord extends SystemLogModel {
+  can_retry?: boolean;
+}
+
+interface LogsPageResponse {
+  logs: LogRecord[];
+  total: number;
+  limit?: number;
+  offset?: number;
+  retention_days?: number;
+}
+
 export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
@@ -30,19 +44,20 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
   const [category, setCategory] = useState<string>('');
   const [onlyToday, setOnlyToday] = useState(false);
   const [autoFollow, setAutoFollow] = useState(true);
-  const [selectedLog, setSelectedLog] = useState<SystemLogModel | null>(null);
+  const [selectedLog, setSelectedLog] = useState<LogRecord | null>(null);
   const [diagModalOpen, setDiagModalOpen] = useState(false);
   const [ackSecrets, setAckSecrets] = useState(false);
+  const [offset, setOffset] = useState(0);
 
   const logsQuery = useQuery({
-    queryKey: ['system-logs', level, category, onlyToday],
+    queryKey: ['system-logs', level, category, onlyToday, offset],
     queryFn: () => {
-      const qs = new URLSearchParams({ limit: '100', offset: '0' });
+      const qs = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
       if (level) qs.set('level', level);
       if (category) qs.set('category', category);
       if (onlyToday) qs.set('today', '1');
       qs.set('tz_offset', String(clientTzOffsetMinutes()));
-      return api.get<SystemLogsResponse>(`/api/system-logs?${qs.toString()}`);
+      return api.get<LogsPageResponse>(`/api/system-logs?${qs.toString()}`);
     },
     refetchInterval: autoFollow && !sseLive ? 5000 : false,
   });
@@ -58,6 +73,8 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
 
   const logs = logsQuery.data?.logs ?? [];
   const total = logsQuery.data?.total ?? logs.length;
+  const rangeStart = total === 0 ? 0 : Math.min(offset + 1, total);
+  const rangeEnd = Math.min(offset + PAGE_SIZE, total);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -83,6 +100,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
       if (level) qs.set('level', level);
       if (category) qs.set('category', category);
       if (onlyToday) qs.set('today', '1');
+      qs.set('tz_offset', String(clientTzOffsetMinutes()));
       const resp = await fetch(`/api/system-logs/export?${qs.toString()}`, {
         credentials: 'same-origin',
       });
@@ -168,7 +186,10 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
               <button
                 key={val || 'all'}
                 type="button"
-                onClick={() => setLevel(val)}
+                onClick={() => {
+                  setLevel(val);
+                  setOffset(0);
+                }}
                 className={
                   active
                     ? val === 'ERROR'
@@ -184,7 +205,11 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
 
           <select
             value={category}
-            onChange={(e) => setCategory(e.target.value)}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              setOffset(0);
+            }}
+            aria-label="日志类别"
             className="h-[28px] px-2 rounded-[6px] bg-surface border border-line text-[12px] text-primary"
           >
             <option value="">全部类别</option>
@@ -199,7 +224,14 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
         <div className="flex flex-wrap items-center gap-4 text-[12px] text-secondary">
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <span>仅今天</span>
-            <Toggle checked={onlyToday} onChange={setOnlyToday} />
+            <Toggle
+              checked={onlyToday}
+              onChange={(next) => {
+                setOnlyToday(next);
+                setOffset(0);
+              }}
+              label="仅今天"
+            />
           </label>
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <span>SSE 实时跟随</span>
@@ -256,7 +288,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
                           {log.message}
                         </td>
                         <td className="py-2.5 px-3.5 text-right" onClick={(e) => e.stopPropagation()}>
-                          {lvl === 'ERROR' && (
+                          {log.can_retry && (
                             <Button
                               size="sm"
                               variant="secondary"
@@ -301,9 +333,31 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
             </div>
           </>
         )}
-        <div className="px-4 py-2 border-t border-line text-[12px] text-muted flex justify-between">
-          <span>共 {total} 条记录</span>
-          <span>点击任意行查看结构化 JSON 上下文</span>
+        <div className="px-4 py-2 border-t border-line text-[12px] text-muted flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {total === 0 ? '共 0 条记录' : `第 ${rangeStart}–${rangeEnd} 条，共 ${total} 条`}
+          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="hidden sm:inline">点击任意行查看结构化 JSON 上下文</span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={offset <= 0}
+                onClick={() => setOffset((current) => Math.max(0, current - PAGE_SIZE))}
+              >
+                上一页
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={offset + PAGE_SIZE >= total}
+                onClick={() => setOffset((current) => current + PAGE_SIZE)}
+              >
+                下一页
+              </Button>
+            </div>
+          </div>
         </div>
       </Card>
 
@@ -316,7 +370,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
         footer={
           selectedLog ? (
             <div className="flex gap-2">
-              {selectedLog.level.toUpperCase() === 'ERROR' && (
+              {selectedLog.can_retry && (
                 <Button
                   variant="secondary"
                   onClick={() => {

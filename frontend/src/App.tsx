@@ -10,6 +10,7 @@ import type {
 import { useLiveEvents } from './hooks/useLiveEvents';
 import { AppShell, type NavWorkspace } from './components/layout/AppShell';
 import { SetupWizard } from './components/setup/SetupWizard';
+import { Button } from './components/ui';
 import { OverviewPage } from './pages/OverviewPage';
 import { TransfersPage } from './pages/TransfersPage';
 import { WatchesPage } from './pages/WatchesPage';
@@ -21,7 +22,6 @@ import { getSettingValue } from './lib/settingsPatch';
 
 export function App() {
   const [view, setView] = useState<ViewKey>(() => viewFromPath(window.location.pathname));
-  const [reLogin, setReLogin] = useState(false);
 
   useEffect(() => {
     const onPop = () => setView(viewFromPath(window.location.pathname));
@@ -43,7 +43,8 @@ export function App() {
     retry: 1,
   });
 
-  const setupReady = setupQuery.data?.setup_ready !== false;
+  const setup = setupQuery.data;
+  const setupReady = setup?.ready === true && !setup.wizard_active;
 
   const tasksQuery = useQuery({
     queryKey: ['tasks'],
@@ -72,7 +73,7 @@ export function App() {
     retry: 1,
   });
 
-  const { status: sseStatus, version: sseVersion } = useLiveEvents(setupReady && !reLogin);
+  const { status: sseStatus, version: sseVersion } = useLiveEvents(setupReady);
 
   const version =
     (settingsQuery.data?.version ? String(settingsQuery.data.version) : '') ||
@@ -82,7 +83,7 @@ export function App() {
 
   const settingsData = (settingsQuery.data?.settings ?? {}) as Record<string, unknown>;
   const activeRemote =
-    accountsQuery.data?.active_remote ||
+    accountsQuery.data?.active ||
     String(getSettingValue(settingsData, 'global.target_profiles.pikpak.archive.remote', '') || '') ||
     undefined;
 
@@ -95,22 +96,19 @@ export function App() {
     window.location.href = '/';
   }
 
-  if (setupQuery.data && setupQuery.data.setup_ready === false) {
-    return <SetupWizard onComplete={() => void setupQuery.refetch()} />;
-  }
-
-  if (reLogin) {
+  if (!setup) {
     return (
-      <SetupWizard
-        reLoginMode
-        onCancelReLogin={() => setReLogin(false)}
-        onComplete={() => {
-          setReLogin(false);
-          void setupQuery.refetch();
-        }}
-      />
+      <main className="min-h-screen grid place-content-center gap-3 px-4 bg-canvas text-secondary">
+        {setupQuery.isError ? (
+          <>
+            <p role="alert">读取初始化状态失败：{setupQuery.error.message}</p>
+            <Button variant="secondary" onClick={() => void setupQuery.refetch()}>重试</Button>
+          </>
+        ) : <p role="status">正在读取初始化配置…</p>}
+      </main>
     );
   }
+  if (!setupReady) return <SetupWizard status={setup} />;
 
   const workspace: NavWorkspace = workspaceForView(view);
   const stats = tasksQuery.data?.task_stats;
@@ -131,11 +129,12 @@ export function App() {
     >
       {view === 'overview' && <OverviewPage onNavigate={navigate} />}
       {(view === 'transfers' || view === 'downloads-uploads') && (
-        <TransfersPage initialTab={view === 'downloads-uploads' ? 'channel-download' : 'tasks'} />
+        <TransfersPage key={view} initialTab={view === 'downloads-uploads' ? 'channel-download' : 'tasks'} />
       )}
-      {view === 'watches' && <WatchesPage />}
+      {view === 'watches' && <WatchesPage sseLive={sseStatus === 'live'} />}
       {(view === 'media' || view === 'records' || view === 'archive-organize') && (
         <MediaArchivePage
+          key={view}
           initialTab={view === 'records' ? 'records' : view === 'archive-organize' ? 'archive' : 'media'}
         />
       )}
@@ -143,7 +142,7 @@ export function App() {
         <OverviewPage onNavigate={navigate} />
       )}
       {view === 'system-logs' && <SystemLogsPage sseLive={sseStatus === 'live'} />}
-      {view === 'settings' && <SettingsPage onReLogin={() => setReLogin(true)} />}
+      {view === 'settings' && <SettingsPage />}
     </AppShell>
   );
 }

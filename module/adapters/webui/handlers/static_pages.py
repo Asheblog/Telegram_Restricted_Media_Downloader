@@ -54,10 +54,11 @@ def handle_get(handler, server, parsed) -> bool:
 def _send_immutable_bytes(handler, payload: bytes, mime: str, *, compressible: bool) -> None:
     data = payload or b''
     headers: list[tuple[str, str]] = []
-    if compressible and len(data) >= GZIP_MIN_BYTES and accepts_gzip(handler):
-        data = gzip.compress(data, compresslevel=5)
-        headers.append(('content-encoding', 'gzip'))
+    if compressible and len(data) >= GZIP_MIN_BYTES:
         headers.append(('vary', 'accept-encoding'))
+        if accepts_gzip(handler):
+            data = gzip.compress(data, compresslevel=5)
+            headers.append(('content-encoding', 'gzip'))
     handler.send_response(HTTPStatus.OK)
     handler.send_header('content-type', mime)
     handler.send_header('cache-control', 'public, max-age=31536000, immutable')

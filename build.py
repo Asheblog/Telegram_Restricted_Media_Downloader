@@ -142,9 +142,8 @@ if __name__ == '__main__':
         build_command += f'--windows-icon-from-ico="{ico_path}" --assume-yes-for-downloads '
         build_command += f'--output-filename="{SOFTWARE_SHORT_NAME}{extension}" --copyright="{copy_right}" --msvc=latest '
         build_command += f'--include-data-file="{media_info_lib_path}"={media_info_lib_filename} '
-        # WebUI 静态资源：模板/静态源码被裁掉后，运行时只认构建产物
-        # （dist/webui/assets.json + fonts/*）。必须把整个目录按同样的相对路径打进包
-        # —— static_assets 用 __compiled__.containing_dir / "dist/webui" 定位。
+        # static_assets 从 __compiled__.containing_dir / "dist/webui" 读取
+        # Vite 生成的 index.html、login.html 和 assets/，因此打包整个目录。
         build_command += f'--include-data-dir="{WEBUI_DIST_DIR}"=dist/webui '
         build_command += f'--remove-output '
         build_command += f'--no-deployment-flag=self-execution '

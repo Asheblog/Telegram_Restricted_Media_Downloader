@@ -1,68 +1,52 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 export type SseStatus = 'live' | 'reconnecting' | 'paused' | 'off';
 
-export interface LiveEventPayload {
-  version?: string;
-  sse?: boolean;
-  tasks?: number;
-  watches?: number;
-  logs?: number;
-  ts?: number;
-}
+const LIVE_QUERY_KEYS = [
+  'tasks', 'task-detail', 'operations', 'statistics',
+  'watches', 'watch-events', 'watch-download-tasks', 'watch-deferred',
+  'media-scan', 'media-scan-failed', 'system-logs', 'download-records',
+  'cleanup-logs', 'archive-author-job',
+];
 
-export function useLiveEvents(enabled = true, follow = true): {
+export function useLiveEvents(enabled = true): {
   status: SseStatus;
-  lastEvent: LiveEventPayload | null;
   version: string | null;
-  changeTick: number;
 } {
   const queryClient = useQueryClient();
-  const [status, setStatus] = useState<SseStatus>(enabled && follow ? 'reconnecting' : 'off');
-  const [lastEvent, setLastEvent] = useState<LiveEventPayload | null>(null);
+  const [status, setStatus] = useState<SseStatus>('reconnecting');
   const [version, setVersion] = useState<string | null>(null);
-  const [changeTick, setChangeTick] = useState(0);
-  const esRef = useRef<EventSource | null>(null);
+  const supported = typeof EventSource !== 'undefined';
 
   useEffect(() => {
-    if (!enabled || !follow || typeof EventSource === 'undefined') {
-      setStatus(enabled ? 'off' : 'off');
-      return;
-    }
+    if (!enabled || !supported) return;
 
     let closed = false;
     const es = new EventSource('/api/events');
-    esRef.current = es;
     setStatus('reconnecting');
+
+    function refreshLiveQueries() {
+      for (const key of LIVE_QUERY_KEYS) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+    }
 
     es.addEventListener('ready', (ev) => {
       if (closed) return;
       try {
-        const data = JSON.parse((ev as MessageEvent).data) as LiveEventPayload;
-        setLastEvent(data);
+        const data = JSON.parse((ev as MessageEvent).data) as { version?: string };
         if (data.version) setVersion(data.version);
-        setStatus(document.hidden ? 'paused' : 'live');
       } catch {
-        setStatus('live');
+        // Invalid event data does not carry a version.
       }
+      setStatus(document.hidden ? 'paused' : 'live');
+      // The server does not replay changes made while the stream was offline.
+      refreshLiveQueries();
     });
 
-    es.addEventListener('change', (ev) => {
-      if (closed) return;
-      try {
-        const data = JSON.parse((ev as MessageEvent).data) as LiveEventPayload;
-        setLastEvent(data);
-      } catch {
-        // ignore malformed payload
-      }
-      setChangeTick((n) => n + 1);
-      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
-      void queryClient.invalidateQueries({ queryKey: ['statistics'] });
-      void queryClient.invalidateQueries({ queryKey: ['watches'] });
-      void queryClient.invalidateQueries({ queryKey: ['media-scan'] });
-      void queryClient.invalidateQueries({ queryKey: ['system-logs'] });
-      void queryClient.invalidateQueries({ queryKey: ['archive-author'] });
+    es.addEventListener('change', () => {
+      if (!closed) refreshLiveQueries();
     });
 
     es.onopen = () => {
@@ -84,9 +68,8 @@ export function useLiveEvents(enabled = true, follow = true): {
       closed = true;
       document.removeEventListener('visibilitychange', onVisibility);
       es.close();
-      esRef.current = null;
     };
-  }, [enabled, follow, queryClient]);
+  }, [enabled, supported, queryClient]);
 
-  return { status, lastEvent, version, changeTick };
+  return { status: enabled && supported ? status : 'off', version };
 }

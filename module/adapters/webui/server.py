@@ -192,6 +192,8 @@ class WebUiServer:
         self.auth_provider: Optional[AuthProvider] = None
         self.login_throttle = LoginThrottle.from_env(on_lockout=self._report_login_lockout)
         self._shutdown_event = threading.Event()
+        self._sse_lock = threading.Lock()
+        self._sse_streams: dict[object, threading.Event] = {}
         self.validate_auth_config()
 
     def is_setup_ready(self) -> bool:
@@ -420,6 +422,10 @@ class WebUiServer:
 
     def stop(self) -> None:
         self._shutdown_event.set()
+        with self._sse_lock:
+            streams = list(self._sse_streams.values())
+        for stream_stop in streams:
+            stream_stop.set()
         if self.httpd:
             self.httpd.shutdown()
             self.httpd.server_close()
@@ -427,6 +433,12 @@ class WebUiServer:
         if self.thread and self.thread.is_alive():
             self.thread.join(timeout=2)
         self.thread = None
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            with self._sse_lock:
+                if not self._sse_streams:
+                    break
+            time.sleep(0.01)
 
     def get_settings(self) -> dict:
         if self.settings_provider:
@@ -690,11 +702,9 @@ class WebUiServer:
             **payload,
             "resolve_deep_link": resolve_deep_link,
             "archive_by_author": bool(payload.get("archive_by_author")),
-            "archive_title_source": normalize_archive_title_source(
-                payload.get("archive_title_source")
-            ),
-            "media_types": parse_media_types_payload(payload.get("media_types")),
         }
+        if "media_types" in payload:
+            payload["media_types"] = parse_media_types_payload(payload["media_types"])
         if "comment_delay_minutes" in payload:
             try:
                 payload["comment_delay_minutes"] = (

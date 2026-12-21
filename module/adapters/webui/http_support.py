@@ -22,11 +22,28 @@ GZIP_MIN_BYTES = 1024
 
 
 def accepts_gzip(handler) -> bool:
-    """Return True when client advertises gzip response support."""
+    """An explicit gzip coding takes precedence over the wildcard."""
     headers = getattr(handler, "headers", None)
     if headers is None:
         return False
-    return "gzip" in str(headers.get("accept-encoding") or "").lower()
+    wildcard = False
+    for entry in headers.get("accept-encoding", "").lower().split(","):
+        coding, _, weight = entry.partition(";")
+        coding = coding.strip()
+        if coding not in ("gzip", "*"):
+            continue
+        if weight:
+            name, _, value = weight.partition("=")
+            try:
+                allowed = name.strip() == "q" and 0 < float(value) <= 1
+            except ValueError:
+                allowed = False
+        else:
+            allowed = True
+        if coding == "gzip":
+            return allowed
+        wildcard = allowed
+    return wildcard
 
 
 def declared_length(handler) -> int:
