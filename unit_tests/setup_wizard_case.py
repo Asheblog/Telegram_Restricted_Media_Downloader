@@ -231,7 +231,7 @@ class SetupWizardCase(unittest.TestCase):
         self.assertFalse(archive['enable'])
 
     def test_web_config_guide_skips_stdin(self):
-        from module.parser import PARSE_ARGS
+        from module.utils.parser import PARSE_ARGS
         from module.core.config import UserConfig
 
         with tempfile.TemporaryDirectory() as tmp:

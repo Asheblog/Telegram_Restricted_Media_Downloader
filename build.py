@@ -18,7 +18,7 @@ UV: str = 'uv ' if which('uv') and os.path.exists('uv.lock') else ''
 # WebUI 静态资源产物目录：Nuitka 打包要把它整个带进去（见下方 build_command）。
 WEBUI_SOURCE_DIR: Path = Path('module') / 'adapters' / 'webui'
 WEBUI_DIST_DIR: Path = WEBUI_SOURCE_DIR / 'dist' / 'webui'
-WEBUI_BUNDLE_FILE: Path = WEBUI_DIST_DIR / 'assets.json'
+WEBUI_BUNDLE_FILE: Path = WEBUI_DIST_DIR / 'index.html'
 try:
     TERMINAL_COLUMNS: int = os.get_terminal_size().columns
     GRID_CONTENT: str = '='

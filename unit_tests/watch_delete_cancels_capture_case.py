@@ -123,7 +123,7 @@ class WatchOpsSchedulerWiringCase(unittest.TestCase):
     """
 
     def test_getter_resolves_to_started_scheduler_instance(self):
-        from module.web_operations import WebOperationsMixin
+        from module.webops.operations import WebOperationsMixin
 
         class Host(WebOperationsMixin):
             pass
@@ -145,7 +145,7 @@ class WatchOpsSchedulerWiringCase(unittest.TestCase):
 
     def test_getter_does_not_start_scheduler_as_a_side_effect(self):
         """取调度器不应触发启动 —— 删监听不该顺带挂线程/循环。"""
-        from module.web_operations import WebOperationsMixin
+        from module.webops.operations import WebOperationsMixin
 
         class Host(WebOperationsMixin):
             pass

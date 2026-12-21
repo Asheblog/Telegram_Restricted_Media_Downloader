@@ -13,7 +13,7 @@ install_pyrogram_stub()
 _ORIGINAL_ARGV = sys.argv
 sys.argv = [_ORIGINAL_ARGV[0]]
 from module.transfer.comment_delay import CommentDelayScheduler
-from module.transfer_store import DeferredDiscussionCaptureStatus, TransferStore
+from module.persistence.transfer_store import DeferredDiscussionCaptureStatus, TransferStore
 sys.argv = _ORIGINAL_ARGV
 
 

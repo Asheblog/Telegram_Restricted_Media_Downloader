@@ -15,7 +15,7 @@ class TransferItemContinueCase(unittest.TestCase):
     def test_should_continue_web_transfer_item_false_after_failure(self):
         from module.webops.task_manager import WebUITaskManager
         from module.persistence.transfer_store import TransferStore, TransferStatus
-        from module.web_operations import WebOperationsMixin
+        from module.webops.operations import WebOperationsMixin
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)

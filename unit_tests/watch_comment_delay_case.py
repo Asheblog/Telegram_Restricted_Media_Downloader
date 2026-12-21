@@ -15,7 +15,7 @@ from module.transfer.comment_delay import (
     CommentDelayScheduler,
     normalize_optional_comment_delay_minutes,
 )
-from module.transfer_store import TransferStore
+from module.persistence.transfer_store import TransferStore
 sys.argv = _ORIGINAL_ARGV
 
 
@@ -153,7 +153,7 @@ class WatchCommentDelaySchedulerCase(unittest.TestCase):
 
     def test_updating_delay_does_not_cancel_pending_captures(self):
         from module.transfer.live_watch import LiveWatchManager
-        from module.util import make_forward_watch_rule
+        from module.utils.util import make_forward_watch_rule
 
         rule = make_forward_watch_rule(
             'https://t.me/a', 'https://t.me/b', True, False, False

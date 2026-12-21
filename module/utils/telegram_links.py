@@ -5,7 +5,7 @@ Single source of truth for Telegram host recognition and ``t.me`` / ``tg://``
 link parsing, shared by:
 
 - ``module.utils.util``       (``extract_info_from_link`` / ``parse_link``)
-- ``module.source_folders``   (``source_folder_from_link`` / ``message_id_from_telegram_link``)
+- ``module.domain.archive_naming.source_folders`` (``source_folder_from_link`` / ``message_id_from_telegram_link``)
 - ``module.adapters.bot.guide_wizard`` (``normalize_telegram_link`` / ``to_channel_root`` / …)
 
 Keep this module free of the Pyrogram client so callers can parse links without

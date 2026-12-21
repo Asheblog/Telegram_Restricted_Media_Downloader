@@ -8,7 +8,7 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 sys.argv = [sys.argv[0]]
 install_pyrogram_stub()
 
-from module.stdio import StatisticalTable
+from module.utils.stdio import StatisticalTable
 
 
 def make_app(links):

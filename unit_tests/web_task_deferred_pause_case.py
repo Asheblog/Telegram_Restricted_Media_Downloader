@@ -16,7 +16,7 @@ sys.argv = [sys.argv[0]]
 from module.webops.task_manager import WebUITaskManager
 from module.adapters.webui.view_model import WebUiViewModel
 from module.transfer.runner import WebTransferRunner
-from module.transfer_store import TransferStore, TransferStatus
+from module.persistence.transfer_store import TransferStore, TransferStatus
 
 
 def import_downloader_class():

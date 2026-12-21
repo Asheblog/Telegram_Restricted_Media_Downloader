@@ -14,8 +14,8 @@ sys.argv = [sys.argv[0]]
 
 from unittest.mock import patch
 
-from module.enums import UploadStatus
-from module.pikpak_archive import (
+from module.core.enums import UploadStatus
+from module.adapters.pikpak.archive import (
     PikPakArchiveResult,
     RclonePikPakArchiveClient,
 )

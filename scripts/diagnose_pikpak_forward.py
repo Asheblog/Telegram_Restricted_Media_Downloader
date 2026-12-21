@@ -95,7 +95,7 @@ async def run(args: argparse.Namespace) -> int:
 
 async def parse_link_for_config(config: dict, link: str, session_directory: Path | None = None) -> dict:
     async with build_client(config, session_directory=session_directory) as client:
-        from module.util import parse_link
+        from module.utils.util import parse_link
 
         return await parse_link(client=client, link=link)
 

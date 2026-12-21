@@ -15,7 +15,7 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 install_pyrogram_stub()
 sys.argv = [sys.argv[0]]
 
-from module.pikpak_archive import RclonePikPakArchiveClient
+from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
 NOW = 1786284000.0
 TRANSFERRED_AT = NOW - 60
@@ -118,7 +118,7 @@ def _make_client(runner):
 
 class UniqueArchiveTargetNameCase(unittest.TestCase):
     def test_free_name_returns_unchanged(self):
-        from module.pikpak_archive import unique_archive_target_name
+        from module.adapters.pikpak.archive import unique_archive_target_name
 
         self.assertEqual(
             '2509 - title.mp4',
@@ -126,7 +126,7 @@ class UniqueArchiveTargetNameCase(unittest.TestCase):
         )
 
     def test_occupied_name_gets_parenthesized_suffix(self):
-        from module.pikpak_archive import unique_archive_target_name
+        from module.adapters.pikpak.archive import unique_archive_target_name
 
         existing = ['2509 - title.mp4', '2509 - title (1).mp4', '2509 - title (3).mp4']
         self.assertEqual(
@@ -135,7 +135,7 @@ class UniqueArchiveTargetNameCase(unittest.TestCase):
         )
 
     def test_sequential_same_post_media_get_increasing_suffixes(self):
-        from module.pikpak_archive import unique_archive_target_name
+        from module.adapters.pikpak.archive import unique_archive_target_name
 
         existing = []
         names = []
@@ -156,7 +156,7 @@ class UniqueArchiveTargetNameCase(unittest.TestCase):
         )
 
     def test_explicit_parenthesized_name_kept_when_free(self):
-        from module.pikpak_archive import unique_archive_target_name
+        from module.adapters.pikpak.archive import unique_archive_target_name
 
         self.assertEqual(
             'clip (1).mp4',
@@ -164,7 +164,7 @@ class UniqueArchiveTargetNameCase(unittest.TestCase):
         )
 
     def test_explicit_parenthesized_name_rebased_when_occupied(self):
-        from module.pikpak_archive import unique_archive_target_name
+        from module.adapters.pikpak.archive import unique_archive_target_name
 
         existing = ['clip.mp4', 'clip (1).mp4', 'clip (2).mp4']
         self.assertEqual(
@@ -173,7 +173,7 @@ class UniqueArchiveTargetNameCase(unittest.TestCase):
         )
 
     def test_comparison_is_case_insensitive(self):
-        from module.pikpak_archive import unique_archive_target_name
+        from module.adapters.pikpak.archive import unique_archive_target_name
 
         existing = ['2509 - TITLE.MP4', '2509 - title (1).mp4']
         self.assertEqual(
@@ -182,7 +182,7 @@ class UniqueArchiveTargetNameCase(unittest.TestCase):
         )
 
     def test_different_extension_does_not_collide(self):
-        from module.pikpak_archive import unique_archive_target_name
+        from module.adapters.pikpak.archive import unique_archive_target_name
 
         existing = ['2509 - title.mp4']
         self.assertEqual(
@@ -192,7 +192,7 @@ class UniqueArchiveTargetNameCase(unittest.TestCase):
 
     def test_ingest_suffix_matches_archived_bare_name(self):
         """PikPak's own ``name (1).ext`` ingest must be deduped against archives."""
-        from module.pikpak_archive import unique_archive_target_name
+        from module.adapters.pikpak.archive import unique_archive_target_name
 
         existing = ['clip.mp4', 'clip (1).mp4']
         self.assertEqual(
@@ -202,7 +202,7 @@ class UniqueArchiveTargetNameCase(unittest.TestCase):
 
     def test_exhaustion_returns_none_instead_of_occupied_name(self):
         """Never return the occupied bare name (that would overwrite on moveto)."""
-        from module.pikpak_archive import unique_archive_target_name
+        from module.adapters.pikpak.archive import unique_archive_target_name
 
         existing = ['clip.mp4'] + [f'clip ({i}).mp4' for i in range(1, 1000)]
         self.assertIsNone(unique_archive_target_name(existing, 'clip.mp4'))

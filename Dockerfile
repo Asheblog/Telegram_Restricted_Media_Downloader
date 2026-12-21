@@ -1,12 +1,19 @@
+# Stage 1: Build React 19 + TypeScript + Vite + Tailwind v4 single SPA bundle
+FROM node:22-alpine AS frontend-builder
+WORKDIR /frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build -- --outDir /frontend-dist --emptyOutDir
+
+# Stage 2: Python runtime image (zero Node.js dependencies in final image)
 FROM python:3.13.14-slim
 
 # 勿使用 RCLONE_* 名：rclone 会把该前缀环境变量映射为 CLI flag。
 ARG TRMD_RCLONE_RELEASE=1.74.4
 
-# 设置工作目录。
 WORKDIR /app
 
-# 设置环境变量。
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     XDG_CONFIG_HOME=/app \
@@ -14,7 +21,7 @@ ENV PYTHONUNBUFFERED=1 \
 
 # 安装系统依赖+固定版 rclone+Python 依赖，编译后清理，合并为一个 RUN 层以减小镜像体积。
 # requirements.txt 由 uv.lock 导出（uv export --no-dev --no-emit-project --frozen），勿手改。
-COPY requirements.txt .
+COPY requirements.txt ./
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -46,6 +53,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get purge -y gcc g++ \
     && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
+
 # 创建配置目录、下载目录、会话目录、临时目录、统计表目录、rclone配置目录。
 RUN mkdir -p /app/TRMD /app/downloads /app/sessions /app/temp /app/form /app/rclone
 
@@ -54,22 +62,12 @@ COPY main.py .
 COPY module/ ./module/
 COPY scripts/ ./scripts/
 
-# 生成 WebUI 运行时资源，并裁掉仅供构建的源文件。
-# 为什么在镜像里生成：产物（3 份完整 HTML，约 1 MB）曾以 15,700 行 Python 常量的形式
-# 提交进仓库，占 module/ 全部 Python 字节 41%，且是全仓 churn 第一名（近 200 次提交
-# 改动 141 次）。现在 templates/ + static/ 是唯一真源，构建期生成 dist/webui/。
-# 生成后删除源文件：运行时由 static_assets 读取 dist/webui/assets.json；
-# 保留源码只是让镜像多带一份等价内容（两者一致性有测试断言）。
-RUN python module/adapters/webui/build_frontend.py \
-    && rm -rf module/adapters/webui/templates \
-              module/adapters/webui/static \
-              module/adapters/webui/build_frontend.py \
-              module/adapters/webui/download_fonts.py
+# 拷入 Stage 1 已构建好的 Vite SPA 单页前端产物（零 Node.js 运行时依赖）。
+RUN rm -rf /app/module/adapters/webui/dist/webui
+COPY --from=frontend-builder /frontend-dist/ /app/module/adapters/webui/dist/webui/
 
 # 设置挂载点。
 VOLUME ["/app/TRMD", "/app/downloads", "/app/sessions", "/app/temp", "/app/form", "/app/rclone"]
 
 # 运行应用。
-# --config: 用户配置存到挂载目录，容器重启不丢失。
-# session_directory和temp_directory可在config.yaml中自行配置。
 CMD ["python", "main.py", "--config", "/app/TRMD/config.yaml"]

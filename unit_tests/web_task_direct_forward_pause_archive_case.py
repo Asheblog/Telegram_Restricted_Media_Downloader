@@ -15,7 +15,7 @@ sys.argv = [sys.argv[0]]
 
 from module.adapters.pikpak.integration import PikpakIntegrationManager
 from module.webops.task_manager import WebUITaskManager
-from module.transfer_store import TransferStore, TransferStatus
+from module.persistence.transfer_store import TransferStore, TransferStatus
 
 
 def import_downloader_class():

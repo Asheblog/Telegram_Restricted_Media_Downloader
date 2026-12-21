@@ -13,10 +13,10 @@ install_pyrogram_stub()
 sys.argv = [sys.argv[0]]
 
 from module.downloader import TelegramRestrictedMediaDownloader
-from module.transfer_store import TransferStatus, TransferStore
-from module.local_storage_guard import LocalStorageGuard
-from module.enums import UploadStatus
-from module.task import DownloadTask
+from module.persistence.transfer_store import TransferStatus, TransferStore
+from module.persistence.local_storage_guard import LocalStorageGuard
+from module.core.enums import UploadStatus
+from module.domain.transfer_state.models import DownloadTask
 
 
 class DownloaderTransferRecordCase(unittest.TestCase):
@@ -253,7 +253,7 @@ class DownloaderTransferRecordCase(unittest.TestCase):
             self.assertEqual(os.path.join(directory, 'ctuxas', '7', 'video.mp4'), item['local_path'])
 
     def test_bot_progress_is_updated_for_download_upload_lifecycle(self):
-        from module.transfer_progress import TransferProgressTracker
+        from module.transfer.progress import TransferProgressTracker
 
         downloader = TelegramRestrictedMediaDownloader.__new__(TelegramRestrictedMediaDownloader)
         downloader.transfer_store = None
@@ -313,7 +313,7 @@ class DownloaderTransferRecordCase(unittest.TestCase):
         self.assertIn('✅ 已发送到目标', joined)
 
     def test_bot_progress_reports_upload_failure_even_without_transfer_store(self):
-        from module.transfer_progress import TransferProgressTracker
+        from module.transfer.progress import TransferProgressTracker
 
         downloader = TelegramRestrictedMediaDownloader.__new__(TelegramRestrictedMediaDownloader)
         downloader.transfer_store = None
@@ -819,8 +819,8 @@ class DownloaderTransferRecordCase(unittest.TestCase):
         self.assertEqual(b'AAAABBBB', data)
 
     def test_transfer_failure_keeps_final_and_temp_files_for_retry(self):
-        from module.media_manager import MediaManager
-        from module.transfer_progress import TransferProgressTracker
+        from module.persistence.media_manager import MediaManager
+        from module.transfer.progress import TransferProgressTracker
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             final_path = os.path.join(directory, 'media.bin')
@@ -889,7 +889,7 @@ class DownloaderTransferRecordCase(unittest.TestCase):
             self.assertEqual([], store.list_cleanup_logs())
 
     def test_delete_web_task_cleans_final_and_temp_files_before_deleting_record(self):
-        from module.media_manager import MediaManager
+        from module.persistence.media_manager import MediaManager
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             final_path = os.path.join(directory, 'delete-me.bin')
@@ -931,8 +931,8 @@ class DownloaderTransferRecordCase(unittest.TestCase):
             self.assertFalse(os.path.exists(active_cache_path))
 
     def test_pikpak_archive_failure_cleans_downloaded_transfer_file(self):
-        from module.media_manager import MediaManager
-        from module.pikpak_integration import PikpakIntegrationManager
+        from module.persistence.media_manager import MediaManager
+        from module.adapters.pikpak.integration import PikpakIntegrationManager
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             final_path = os.path.join(directory, 'archive-failed.bin')

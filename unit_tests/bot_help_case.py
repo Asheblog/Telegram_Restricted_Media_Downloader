@@ -8,8 +8,8 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 install_pyrogram_stub()
 sys.argv = [sys.argv[0]]
 
-from module.bot import Bot
-from module.enums import BotButton, BotCommandText
+from module.adapters.bot.bot import Bot
+from module.core.enums import BotButton, BotCommandText
 
 
 def _button_rows(markup):

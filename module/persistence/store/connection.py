@@ -68,9 +68,10 @@ class ConnectionMixin:
 
     def connect(self, run_maintenance: bool = True) -> sqlite3.Connection:
         if run_maintenance and self._schema_ready:
-            self.maintain()
-            if not getattr(self._tls, 'reconciling', False):
-                self.reconcile_active_tasks()
+            if not getattr(self, '_bg_maintenance_active', False):
+                self.maintain()
+                if not getattr(self._tls, 'reconciling', False):
+                    self.reconcile_active_tasks()
         return self._get_conn()
 
     @staticmethod
@@ -88,6 +89,9 @@ class ConnectionMixin:
 
     def close(self) -> None:
         """Close the thread-local SQLite connection so temp dirs can be removed on Windows."""
+        stop_bg = getattr(self, 'stop_background_maintenance', None)
+        if callable(stop_bg):
+            stop_bg()
         conn = getattr(self._tls, 'conn', None)
         if conn is None:
             return

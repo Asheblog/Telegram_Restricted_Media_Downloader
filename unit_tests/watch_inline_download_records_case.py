@@ -13,7 +13,7 @@ sys.argv = [sys.argv[0]]
 
 class WatchInlineDownloadRecordsCase(unittest.TestCase):
     def test_create_task_persists_watch_id(self):
-        from module.transfer_store import ExecutionMode, TransferStore
+        from module.persistence.transfer_store import ExecutionMode, TransferStore
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
@@ -31,7 +31,7 @@ class WatchInlineDownloadRecordsCase(unittest.TestCase):
 
     def test_ensure_download_fallback_persists_watch_id(self):
         from module.transfer.watch_inline import ensure_download_fallback_transfer_task
-        from module.transfer_store import ExecutionMode, TransferStore
+        from module.persistence.transfer_store import ExecutionMode, TransferStore
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
@@ -49,7 +49,7 @@ class WatchInlineDownloadRecordsCase(unittest.TestCase):
 
     def test_task_list_excludes_watch_inline_tasks(self):
         from module.adapters.webui.view_model import WebUiViewModel
-        from module.transfer_store import ExecutionMode, TransferStore
+        from module.persistence.transfer_store import ExecutionMode, TransferStore
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
@@ -70,7 +70,7 @@ class WatchInlineDownloadRecordsCase(unittest.TestCase):
 
     def test_watch_download_tasks_matches_watch_id_and_legacy_heuristic(self):
         from module.adapters.webui.view_model import WebUiViewModel
-        from module.transfer_store import ExecutionMode, TransferStatus, TransferStore
+        from module.persistence.transfer_store import ExecutionMode, TransferStatus, TransferStore
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
@@ -113,8 +113,8 @@ class WatchInlineDownloadRecordsCase(unittest.TestCase):
     def test_attach_download_counts_to_watches(self):
         from module.adapters.webui.view_model import WebUiViewModel
         from module.transfer.live_watch import LiveWatchManager
-        from module.transfer_store import ExecutionMode, TransferStatus, TransferStore
-        from module.util import make_forward_watch_rule
+        from module.persistence.transfer_store import ExecutionMode, TransferStatus, TransferStore
+        from module.utils.util import make_forward_watch_rule
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
@@ -167,7 +167,7 @@ class WatchInlineDownloadRecordsCase(unittest.TestCase):
 
     def test_watch_download_tasks_expose_display_file_name_and_active_progress(self):
         from module.adapters.webui.view_model import WebUiViewModel
-        from module.transfer_store import ExecutionMode, TransferStatus, TransferStore
+        from module.persistence.transfer_store import ExecutionMode, TransferStatus, TransferStore
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)

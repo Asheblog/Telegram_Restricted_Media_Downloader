@@ -18,6 +18,15 @@ from module.adapters.webui.contracts import WebUiApiError
 
 # JSON 请求体上限：WebUI 只收发控制数据（路径 / 链接 / 监听备份），不上传媒体本体。
 MAX_JSON_BODY_BYTES = 8 * 1024 * 1024
+GZIP_MIN_BYTES = 1024
+
+
+def accepts_gzip(handler) -> bool:
+    """Return True when client advertises gzip response support."""
+    headers = getattr(handler, "headers", None)
+    if headers is None:
+        return False
+    return "gzip" in str(headers.get("accept-encoding") or "").lower()
 
 
 def declared_length(handler) -> int:

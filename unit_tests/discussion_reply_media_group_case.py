@@ -9,7 +9,7 @@ install_pyrogram_stub()
 
 _ORIGINAL_ARGV = sys.argv
 sys.argv = [_ORIGINAL_ARGV[0]]
-from module.util import iter_discussion_reply_messages, iter_discussion_reply_forward_units
+from module.utils.util import iter_discussion_reply_messages, iter_discussion_reply_forward_units
 sys.argv = _ORIGINAL_ARGV
 
 

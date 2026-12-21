@@ -33,6 +33,18 @@ jobs:
           cache-dependency-glob: |
             uv.lock
             pyproject.toml
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install and verify frontend
+        run: |
+          npm --prefix frontend ci
+          npm --prefix frontend run typecheck
+          npm --prefix frontend run test
+          npm --prefix frontend run build
       # --locked（不是 --frozen）：只有前者会校验 uv.lock 与 pyproject 一致，见 ci.yml 注释。
       - name: Install dependencies
         run: uv sync --locked --group dev
@@ -117,12 +129,16 @@ jobs:
               print("FAILED: " + item)
           from module.adapters.webui import static_assets
           html = static_assets.WEB_UI_HTML
-          assert html and len(html) > 1000, "WebUI 桌面页资源不可用（构建产物缺失？）"
+          assert html and "<div id=\"root\">" in html, "WebUI SPA index.html 缺失"
           mobile = static_assets.WEB_UI_MOBILE_HTML
-          assert mobile and len(mobile) > 1000, "WebUI 移动页资源不可用"
+          assert mobile == html, "WebUI 必须为统一响应式单 SPA"
           login = static_assets.LOGIN_PAGE_HTML
-          assert login and len(login) > 200, "WebUI 登录页资源不可用"
-          print(f"ASSETS ok: desktop={len(html)} mobile={len(mobile)} login={len(login)} fonts={len(static_assets.font_names())}")
+          assert login and "<div id=\"root\">" in login, "WebUI 登录页缺失"
+          assets_dir = static_assets.ASSETS_DIR
+          js_bytes = sum(p.stat().st_size for p in assets_dir.glob("*.js"))
+          css_bytes = sum(p.stat().st_size for p in assets_dir.glob("*.css"))
+          assert js_bytes > 50000 and css_bytes > 5000, f"前端静态资源体积异常: js={js_bytes} css={css_bytes}"
+          print(f"ASSETS ok: index={len(html)} login={len(login)} js={js_bytes} css={css_bytes}")
           sys.exit(1 if failed else 0)
           '
 

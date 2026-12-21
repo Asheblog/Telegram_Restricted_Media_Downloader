@@ -21,6 +21,10 @@ res/*.pdf
 README.md
 LICENCE
 
+# 前端依赖与本地产物（Docker Stage 1 会从源码重新 npm ci + vite build）
+frontend/node_modules/
+frontend/dist/
+
 # Python 缓存
 __pycache__/
 *.py[cod]

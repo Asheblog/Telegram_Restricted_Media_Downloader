@@ -5,7 +5,7 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 
 install_pyrogram_stub()
 
-from module.author_hashtag_match import (
+from module.domain.archive_naming.author_hashtags import (
     extract_hashtags_from_text,
     match_author_from_hashtags,
     normalize_author_label,

@@ -9,7 +9,7 @@ install_pyrogram_stub()
 sys.argv = [sys.argv[0]]
 
 from module.core.target_profiles import DEFAULT_TARGET_PROFILES, PIKPAK_MAX_ACCOUNTS
-from module.web_operations import WebOperationsMixin
+from module.webops.operations import WebOperationsMixin
 
 
 class _FakeGc:

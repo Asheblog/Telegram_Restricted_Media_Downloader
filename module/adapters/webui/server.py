@@ -1,7 +1,6 @@
 # coding=UTF-8
 import hashlib
 import hmac
-import json
 import os
 import secrets
 import socket
@@ -9,9 +8,8 @@ import threading
 import time
 import webbrowser
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from typing import Callable, Optional
-from urllib.parse import urlparse
 
 # 从拆分出的模块 import 回来：本模块内部仍用这些名字，外部引用也不会断。
 from module.adapters.webui.http_support import (  # noqa: F401
@@ -38,11 +36,11 @@ from module.adapters.webui.contracts import (
     WebUiApiError,
     sanitize_settings,
 )
+from module.adapters.webui.http_handler import build_request_handler
 from module.adapters.webui.security import (
     LoginThrottle,
     cookie_secure_mode,
     cookie_secure_required,
-    is_cross_origin_request,
     security_headers,
 )
 from module.adapters.webui.view_model import WebUiViewModel
@@ -193,6 +191,7 @@ class WebUiServer:
         self.thread: Optional[threading.Thread] = None
         self.auth_provider: Optional[AuthProvider] = None
         self.login_throttle = LoginThrottle.from_env(on_lockout=self._report_login_lockout)
+        self._shutdown_event = threading.Event()
         self.validate_auth_config()
 
     def is_setup_ready(self) -> bool:
@@ -378,7 +377,8 @@ class WebUiServer:
 
     @staticmethod
     def _get_request_cookie(
-        handler: BaseHTTPRequestHandler, name: str
+        handler,
+        name: str,
     ) -> Optional[str]:
         cookie_header = handler.headers.get("cookie")
         if not cookie_header:
@@ -401,505 +401,9 @@ class WebUiServer:
         self.auth_provider = provider
 
     def start(self, open_browser: bool = True) -> None:
-        from module.adapters.webui.handlers import (
-            auth,
-            dispatch_delete,
-            dispatch_get,
-            dispatch_patch,
-            dispatch_post,
-            dispatch_put,
-            static_pages,
-        )
-
-        server = self
-
-        class Handler(BaseHTTPRequestHandler):
-            # 不泄露 stdlib / Python 版本指纹（`Server: BaseHTTP/0.6 Python/3.x`）。
-            server_version = "trmd-webui"
-
-            # 请求读取超时。必须设：请求进入时会按 Content-Length 预读 body
-            # （见 `_consume_request_body`），若客户端声明了长度却一直不发，
-            # 不设超时就会**无界阻塞工作线程**（实测声明 100000 字节、一字节不发：
-            # 6s 内无任何响应）。这是未鉴权就能触发的慢速攻击面，因此把阻塞上限
-            # 收敛到这个值；超时由 stdlib 记 warning 并关闭连接。
-            timeout = 10.0
-            sys_version = ""
-            # stdlib 默认 HTTP/0.9 会在解析失败时抑制全部响应头（连状态行都没有，
-            # 反向代理会判为 invalid upstream response）；抬到 HTTP/1.0 保证
-            # 非法请求行也能拿到带状态行 + 安全头的正规响应。
-            default_request_version = "HTTP/1.0"
-            _response_started = False
-
-            def log_message(self, fmt, *args):
-                server.diagnostic.info("[WebUI] " + fmt, *args)
-
-            def log_error(self, fmt, *args):
-                server.diagnostic.warning("[WebUI] " + fmt, *args)
-
-            def version_string(self) -> str:
-                return self.server_version
-
-            def send_response_only(self, code, message=None):
-                self._response_started = True
-                super().send_response_only(code, message)
-
-            def end_headers(self):
-                """Attach the security headers to every response, including errors."""
-                for name, value in server.security_headers(self):
-                    self.send_header(name, value)
-                super().end_headers()
-
-            def send_error(self, code, message=None, explain=None):
-                """JSON error body instead of the stdlib HTML error page.
-
-                覆盖后 ``OPTIONS``/``HEAD``/非法请求行等由 stdlib 触发的错误不再
-                回吐 ``Unsupported method (...)`` 与 Python 版本指纹。
-                """
-                try:
-                    fallback = HTTPStatus(code).phrase
-                except ValueError:
-                    fallback = "Error"
-                detail = str(message or fallback)
-                if detail.startswith("Unsupported method"):
-                    # 不回显调用方自选的方法名（也是 stdlib 指纹的一部分）。
-                    detail = "Unsupported method."
-                self.log_error("code %s, message %s", code, message)
-                self.close_connection = True
-                self._send_json(
-                    {
-                        "error_code": f"http_{int(code)}",
-                        "error": detail,
-                    },
-                    code,
-                    {"connection": "close"},
-                )
-
-            def _send_auth_required(self):
-                self._send_json(
-                    {
-                        "error_code": "auth_required",
-                        "error": "Authentication required.",
-                    },
-                    HTTPStatus.UNAUTHORIZED,
-                )
-
-            def _write_pending_cookie(self):
-                cookie = getattr(self, "_pending_cookie", None)
-                if cookie:
-                    self.send_header("Set-Cookie", cookie)
-                    self._pending_cookie = None
-
-            def _try_authorize(self):
-                """Check and apply auth silently. Returns True if authorized."""
-                if not server.auth_enabled:
-                    return True
-                session_token = server._get_request_cookie(
-                    self, server.SESSION_COOKIE_NAME
-                )
-                return bool(
-                    session_token and server.validate_session_token(session_token)
-                )
-
-            def _check_auth(self):
-                """Auth gate.
-
-                只放行「精确方法 + 精确路径」的登录入口；其余一律 401。这样
-                ``GET /api/auth/login``（方法不支持）不再返回 ``404 not_found``，
-                未授权者无法再用 404/401 差分枚举路由白名单。
-                """
-                path = urlparse(self.path).path
-                if self.command == "POST" and path == "/api/auth/login":
-                    return True
-                if self._try_authorize():
-                    return True
-                self._send_auth_required()
-                return False
-
-            def _check_request_origin(self):
-                """Reject browser-declared cross-site state-changing requests (CSRF).
-
-                不因「未启用登录」而跳过：无凭证的本地部署同样不希望被跨站页面驱动。
-                不带 ``Origin``/``Referer`` 的客户端（curl、脚本、单测）照旧放行。
-                """
-                if not is_cross_origin_request(self):
-                    return True
-                server.diagnostic.warning(
-                    f"[WebUI] 已拒绝跨站状态变更请求: {self.path}"
-                )
-                self._send_error(
-                    "cross_origin_forbidden",
-                    "Cross-origin request rejected.",
-                    HTTPStatus.FORBIDDEN,
-                )
-                return False
-
-            def _send_setup_required(self):
-                self._send_json(
-                    {
-                        "error_code": "setup_required",
-                        "error": "请先完成初始化配置。",
-                    },
-                    HTTPStatus.CONFLICT,
-                )
-
-            def _check_setup_ready(self):
-                path = urlparse(self.path).path
-                if not path.startswith("/api/"):
-                    return True
-                if server.is_setup_path_allowed(path):
-                    return True
-                if server.is_setup_ready():
-                    return True
-                self._send_setup_required()
-                return False
-
-            def _check_page_auth(self):
-                """Check auth silently — returns bool without sending error response."""
-                return self._try_authorize()
-
-            def _safe_write(self, data: bytes) -> None:
-                """Never let a half-dead client socket turn into a stderr traceback."""
-                try:
-                    self.wfile.write(data)
-                except OSError:
-                    self.close_connection = True
-
-            def _begin_response(self, status) -> bool:
-                """Start a response; False when headers were already flushed."""
-                if self._response_started:
-                    self.close_connection = True
-                    return False
-                try:
-                    self.send_response(status)
-                except OSError:
-                    self.close_connection = True
-                    return False
-                return True
-
-            def _send_json(self, payload, status=HTTPStatus.OK, extra_headers=None):
-                data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                if not self._begin_response(status):
-                    return
-                try:
-                    self._write_pending_cookie()
-                    for name, value in (extra_headers or {}).items():
-                        self.send_header(name, value)
-                    self.send_header("content-type", "application/json; charset=utf-8")
-                    self.send_header("cache-control", "no-store")
-                    self.send_header("content-length", str(len(data)))
-                    self.end_headers()
-                except OSError:
-                    self.close_connection = True
-                    return
-                self._safe_write(data)
-
-            def _send_text_download(self, content: str, filename: str):
-                data = (content or "").encode("utf-8")
-                if not self._begin_response(HTTPStatus.OK):
-                    return
-                try:
-                    self._write_pending_cookie()
-                    self.send_header("content-type", "text/plain; charset=utf-8")
-                    self.send_header(
-                        "content-disposition", f'attachment; filename="{filename}"'
-                    )
-                    self.send_header("cache-control", "no-store")
-                    self.send_header("content-length", str(len(data)))
-                    self.end_headers()
-                except OSError:
-                    self.close_connection = True
-                    return
-                self._safe_write(data)
-
-            def _send_json_download(self, payload, filename: str):
-                data = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
-                if not self._begin_response(HTTPStatus.OK):
-                    return
-                try:
-                    self._write_pending_cookie()
-                    self.send_header("content-type", "application/json; charset=utf-8")
-                    self.send_header(
-                        "content-disposition", f'attachment; filename="{filename}"'
-                    )
-                    self.send_header("cache-control", "no-store")
-                    self.send_header("content-length", str(len(data)))
-                    self.end_headers()
-                except OSError:
-                    self.close_connection = True
-                    return
-                self._safe_write(data)
-
-            def _send_bytes_download(
-                self, data: bytes, filename: str, content_type: str
-            ):
-                payload = data or b""
-                if not self._begin_response(HTTPStatus.OK):
-                    return
-                try:
-                    self._write_pending_cookie()
-                    self.send_header("content-type", content_type)
-                    self.send_header(
-                        "content-disposition", f'attachment; filename="{filename}"'
-                    )
-                    self.send_header("cache-control", "no-store")
-                    self.send_header("content-length", str(len(payload)))
-                    self.end_headers()
-                except OSError:
-                    self.close_connection = True
-                    return
-                self._safe_write(payload)
-
-            def _send_error(self, error_code, fallback, status, extra_headers=None):
-                self._send_json(
-                    {"error_code": error_code, "error": fallback},
-                    status,
-                    extra_headers,
-                )
-
-            def _read_json(self, expect_object: bool = True):
-                """Parse the request body; every malformed shape becomes a 4xx.
-
-                非对象 JSON（``[]`` / ``123`` / ``null`` / ``"a"``）与非法 JSON 一律
-                返回结构化 400，绝不抛到 ``socketserver`` 造成 502 / 连接重置。
-
-                正文已由 ``_run`` → ``_consume_request_body`` 提前读完并缓存，
-                这里不再碰 ``rfile``（否则会读到 EOF，把正常请求误判成空 body）。
-                """
-                # 非法 / 超限的 Content-Length 在这里回 400 / 413（与预读同一个真源）。
-                declared_length(self)
-                raw = self._body_cache if self._body_cache is not None else b""
-                if not raw:
-                    return {}
-                try:
-                    payload = json.loads(raw.decode("utf-8"))
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    raise WebUiApiError(
-                        "invalid_json_body",
-                        "Request body must be valid JSON.",
-                        HTTPStatus.BAD_REQUEST,
-                    )
-                if expect_object and not isinstance(payload, dict):
-                    raise WebUiApiError(
-                        "invalid_json_body",
-                        "Request body must be a JSON object.",
-                        HTTPStatus.BAD_REQUEST,
-                    )
-                return payload
-
-            @staticmethod
-            def _query_int(query: dict, key: str, default: int) -> int:
-                try:
-                    return int((query.get(key) or [str(default)])[0])
-                except (ValueError, TypeError):
-                    return default
-
-            @staticmethod
-            def _query_optional_int(query: dict, key: str) -> int | None:
-                raw = (query.get(key) or [""])[0]
-                if raw in ("", None):
-                    return None
-                try:
-                    return int(raw)
-                except (ValueError, TypeError):
-                    return None
-
-            def _task_id_from_path(self):
-                task_path = urlparse(self.path).path
-                task_id = task_path.rsplit("/", 1)[-1]
-                if not task_id.isdigit():
-                    self._send_error(
-                        "invalid_task_id", "Invalid task id.", HTTPStatus.BAD_REQUEST
-                    )
-                    return None
-                return int(task_id)
-
-            def _respond_unhandled(self, exc: Exception) -> None:
-                """Last line of defense: structured 5xx instead of a dead connection.
-
-                自身也必须绝不抛出——否则等于把异常又送回 socketserver（F-01 症状）。
-                """
-                try:
-                    if isinstance(exc, WebUiApiError):
-                        server.diagnostic.warning(
-                            f"[WebUI] 请求失败 {self.command} {self.path}: {exc.error_code}"
-                        )
-                        self._send_error(exc.error_code, exc.message, exc.status)
-                        return
-                    server.diagnostic.exception(
-                        f"[WebUI] 未捕获异常 {self.command} {self.path}，已返回 internal_error。"
-                    )
-                    self._send_error(
-                        "internal_error",
-                        "Internal server error.",
-                        HTTPStatus.INTERNAL_SERVER_ERROR,
-                    )
-                except Exception:  # noqa: BLE001 - 兜底路径不可再抛
-                    self.close_connection = True
-
-            def _consume_request_body(self) -> None:
-                """请求一进来就把 body 读进内存缓存。
-
-                为什么要提前读：HTTP 层有多处在**读 body 之前**就回错误（鉴权 401、
-                跨站 403、setup 409、Content-Length 非法 400）。只要还有字节留在
-                套接字里，本服务器关闭连接时内核就会发 RST，而 RST 会丢掉客户端内核中
-                尚未取走的响应字节 —— 客户端在 `getresponse()` 处随机拿到
-                `ConnectionAbortedError`，而不是我们发出的 4xx（实测带 body 的未鉴权
-                POST 约 0.5%/请求，延迟读取放大后 6.7%~16.7%）。
-
-                因此这里统一读完并缓存，`_read_json()` 之后只从缓存解析。
-
-                已知边界（刻意不处理）：声明长度 > MAX_JSON_BODY_BYTES 时**不读**，
-                随后 `_read_json` 回 413。此时若客户端并未真的发满声明长度，套接字里
-                仍有未读字节，关闭连接可能丢掉这个 413 —— 实测约 10%（非法
-                Content-Length 分支同理，约 5%）。取舍理由：要避免丢响应就得把声明
-                长度读掉，而"只发 1KB 却声明 9MB"的请求会把处理拖满 10 秒再回
-                （`Handler.timeout` 兜底，实测该中间版本 10/10 卡死或超时），
-                比丢一个本就畸形请求的响应更糟；正常前端不会触发该分支。
-                更精确的做法（排空"已到达字节"而非"声明的全部字节"）需在 handler 上做
-                非阻塞读，复杂度与收益不匹配，故不做。
-                """
-                self._body_cache = None
-                try:
-                    length = declared_length(self)
-                except WebUiApiError:
-                    # 非法/超限长度交给 _read_json 回 400/413（那里会再校验一次）。
-                    return
-                if length <= 0:
-                    return
-                self._body_cache = self._read_exactly(length)
-
-            def _read_exactly(self, length: int) -> bytes:
-                """读满 ``length`` 字节并返回。
-
-                与旧实现 ``rfile.read(length)`` 一致：客户端少发字节或连接中断时返回
-                已读到的部分（由 `_read_json` 判成非法 JSON 回 400）。
-                """
-                chunks: list[bytes] = []
-                remaining = length
-                while remaining > 0:
-                    try:
-                        chunk = self.rfile.read(min(remaining, 65536))
-                    except OSError:
-                        self.close_connection = True
-                        break
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    remaining -= len(chunk)
-                return b"".join(chunks)
-
-            def _run(self, route) -> None:
-                """Run one route with a catch-all so nothing escapes to socketserver."""
-                self._response_started = False
-                try:
-                    # 先读干净请求体（见 _consume_request_body），避免早退路径留下未读
-                    # 字节导致关闭连接时发 RST、客户端丢响应。该调用内部会把
-                    # _body_cache 置成 bytes 或 None。
-                    self._consume_request_body()
-                except Exception:  # noqa: BLE001 - 读体失败也必须能回响应
-                    self.close_connection = True
-                try:
-                    route()
-                except Exception as exc:  # noqa: BLE001 - HTTP 边界必须兜底
-                    self._respond_unhandled(exc)
-
-            def _send_method_not_allowed(self):
-                if not self._begin_response(HTTPStatus.METHOD_NOT_ALLOWED):
-                    return
-                try:
-                    self.send_header(
-                        "allow", "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD"
-                    )
-                    self.send_header("cache-control", "no-store")
-                    self.send_header("content-length", "0")
-                    self.end_headers()
-                except OSError:
-                    self.close_connection = True
-
-            def do_OPTIONS(self):
-                self._run(self._send_method_not_allowed)
-
-            def do_HEAD(self):
-                self._run(self._send_method_not_allowed)
-
-            def _route_get(self):
-                parsed = urlparse(self.path)
-                if static_pages.handle_get(self, server, parsed):
-                    return
-                if not self._check_auth():
-                    return
-                if not self._check_setup_ready():
-                    return
-                if dispatch_get(self, server, parsed):
-                    return
-                self._send_error("not_found", "Not found.", HTTPStatus.NOT_FOUND)
-
-            def _route_post(self):
-                parsed = urlparse(self.path)
-                if not self._check_request_origin():
-                    return
-                if auth.handle_post_public(self, server, parsed):
-                    return
-                if not self._check_auth():
-                    return
-                if not self._check_setup_ready():
-                    return
-                if dispatch_post(self, server, parsed):
-                    return
-                self._send_error("not_found", "Not found.", HTTPStatus.NOT_FOUND)
-
-            def _route_patch(self):
-                if not self._check_request_origin():
-                    return
-                if not self._check_auth():
-                    return
-                if not self._check_setup_ready():
-                    return
-                parsed = urlparse(self.path)
-                if dispatch_patch(self, server, parsed):
-                    return
-                self._send_error("not_found", "Not found.", HTTPStatus.NOT_FOUND)
-
-            def _route_put(self):
-                if not self._check_request_origin():
-                    return
-                if not self._check_auth():
-                    return
-                if not self._check_setup_ready():
-                    return
-                parsed = urlparse(self.path)
-                if dispatch_put(self, server, parsed):
-                    return
-                self._send_error("not_found", "Not found.", HTTPStatus.NOT_FOUND)
-
-            def _route_delete(self):
-                if not self._check_request_origin():
-                    return
-                if not self._check_auth():
-                    return
-                if not self._check_setup_ready():
-                    return
-                parsed = urlparse(self.path)
-                if dispatch_delete(self, server, parsed):
-                    return
-                self._send_error("not_found", "Not found.", HTTPStatus.NOT_FOUND)
-
-            def do_GET(self):
-                self._run(self._route_get)
-
-            def do_POST(self):
-                self._run(self._route_post)
-
-            def do_PATCH(self):
-                self._run(self._route_patch)
-
-            def do_PUT(self):
-                self._run(self._route_put)
-
-            def do_DELETE(self):
-                self._run(self._route_delete)
-
-        self.httpd = ThreadingHTTPServer((self.host, self.port), Handler)
+        self._shutdown_event.clear()
+        handler_cls = build_request_handler(self)
+        self.httpd = ThreadingHTTPServer((self.host, self.port), handler_cls)
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
         auth_status = "enabled" if self.auth_enabled else "disabled"
@@ -915,6 +419,7 @@ class WebUiServer:
                 self.diagnostic.warning(f"无法自动打开浏览器: {e}")
 
     def stop(self) -> None:
+        self._shutdown_event.set()
         if self.httpd:
             self.httpd.shutdown()
             self.httpd.server_close()

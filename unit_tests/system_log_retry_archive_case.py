@@ -18,8 +18,8 @@ from module.persistence.system_log import (
     resolve_archive_retry_meta,
     system_log_can_retry_archive,
 )
-from module.transfer_store import TransferStatus, TransferStore
-from module.web_operations import WebOperationsMixin
+from module.persistence.transfer_store import TransferStatus, TransferStore
+from module.webops.operations import WebOperationsMixin
 
 
 class _ArchiveRetryHost(WebOperationsMixin):

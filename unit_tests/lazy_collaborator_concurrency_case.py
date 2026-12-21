@@ -27,7 +27,7 @@ sys.argv = [sys.argv[0]]
 
 class LazyCollaboratorConcurrencyCase(unittest.TestCase):
     def _host(self):
-        from module.web_operations import WebOperationsMixin
+        from module.webops.operations import WebOperationsMixin
 
         class Host(WebOperationsMixin):
             pass
@@ -101,7 +101,7 @@ class LazyCollaboratorConcurrencyCase(unittest.TestCase):
 
         这是 `__dict__.get` 而非 `getattr` 的理由：用 getattr 会把类属性也读进来。
         """
-        from module.web_operations import WebOperationsMixin
+        from module.webops.operations import WebOperationsMixin
 
         sentinel = object()
 

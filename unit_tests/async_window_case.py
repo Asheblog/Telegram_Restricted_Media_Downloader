@@ -3,7 +3,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-MODULE_PATH = Path(__file__).resolve().parents[1] / 'module' / 'async_window.py'
+MODULE_PATH = Path(__file__).resolve().parents[1] / 'module' / 'infra' / 'async_window.py'
 SPEC = importlib.util.spec_from_file_location('async_window', MODULE_PATH)
 async_window = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(async_window)

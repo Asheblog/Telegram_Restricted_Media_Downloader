@@ -41,6 +41,7 @@ class WebUiSpaRoutingCase(unittest.TestCase):
             '/api/tasks',
             '/api/auth/status',
             '/fonts/inter.woff2',
+            '/assets/main.js',
             '/static/app.js',
             '/favicon.ico',
         ):
@@ -85,7 +86,7 @@ class WebUiSpaRoutingCase(unittest.TestCase):
             self.assertEqual(200, response.status)
             self.assertIn('text/html', response.getheader('Content-Type', ''))
             self.assertIn('TRMD', body)
-            self.assertIn('data-nav="watches"', body)
+            self.assertIn('id="root"', body)
             conn.close()
         finally:
             server.stop()
@@ -100,7 +101,7 @@ class WebUiSpaRoutingCase(unittest.TestCase):
             body = response.read().decode('utf-8')
             self.assertEqual(200, response.status)
             self.assertIn('login', body.lower())
-            self.assertNotIn('data-nav="settings"', body)
+            self.assertIn('id="root"', body)
             conn.close()
         finally:
             server.stop()

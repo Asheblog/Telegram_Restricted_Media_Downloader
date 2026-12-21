@@ -14,7 +14,7 @@ sys.argv = [sys.argv[0]]
 
 class SourceFolderArchiveCase(unittest.TestCase):
     def test_extract_short_author_line_from_channel_caption(self):
-        from module.source_folders import extract_post_author_from_text
+        from module.domain.archive_naming.source_folders import extract_post_author_from_text
 
         self.assertEqual(
             '会喷水的亲姐姐',
@@ -43,7 +43,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_author_line_skips_site_hashtag_and_takes_real_author(self):
-        from module.source_folders import extract_post_author_from_text
+        from module.domain.archive_naming.source_folders import extract_post_author_from_text
 
         self.assertEqual(
             '翘臀巨乳小妈',
@@ -65,7 +65,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_extract_post_author_from_caption(self):
-        from module.source_folders import (
+        from module.domain.archive_naming.source_folders import (
             UNKNOWN_AUTHOR_FOLDER,
             archive_source_folder,
             extract_post_author_from_text,
@@ -102,7 +102,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertNotEqual(UNKNOWN_AUTHOR_FOLDER, '我的羞涩女儿')
 
     def test_archive_uses_unknown_author_when_body_has_no_author_marker(self):
-        from module.source_folders import UNKNOWN_AUTHOR_FOLDER, archive_source_folder
+        from module.domain.archive_naming.source_folders import UNKNOWN_AUTHOR_FOLDER, archive_source_folder
 
         message = SimpleNamespace(
             id=3404,
@@ -124,13 +124,13 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_source_folder_uses_public_channel_username_from_link(self):
-        from module.source_folders import source_folder_from_link
+        from module.domain.archive_naming.source_folders import source_folder_from_link
 
         self.assertEqual('ctuxas', source_folder_from_link('https://t.me/ctuxas'))
         self.assertEqual('ctuxas', source_folder_from_link('https://t.me/ctuxas/123?single'))
 
     def test_source_folder_sanitizes_message_chat_title_for_private_links(self):
-        from module.source_folders import source_folder_from_message
+        from module.domain.archive_naming.source_folders import source_folder_from_message
 
         message = SimpleNamespace(
             chat=SimpleNamespace(id=-100123, username=None, title='bad:/name*?'),
@@ -140,7 +140,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertEqual('bad__name__', source_folder_from_message(message))
 
     def test_archive_source_folder_nests_post_id_and_caption(self):
-        from module.source_folders import archive_source_folder
+        from module.domain.archive_naming.source_folders import archive_source_folder
 
         message = SimpleNamespace(
             id=3404,
@@ -159,7 +159,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_source_folder_limits_each_segment_for_linux_filesystems(self):
-        from module.source_folders import archive_source_folder, join_local_source_folder
+        from module.domain.archive_naming.source_folders import archive_source_folder, join_local_source_folder
 
         message = SimpleNamespace(
             id=270,
@@ -184,7 +184,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertLessEqual(len(os.path.basename(local_path).encode('utf-8')), 230)
 
     def test_archive_prefers_bracket_title_over_leading_hashtags(self):
-        from module.source_folders import archive_source_folder, extract_message_body_title
+        from module.domain.archive_naming.source_folders import archive_source_folder, extract_message_body_title
 
         caption = (
             '#示例 #清纯 #姐姐 #舔逼\n'
@@ -222,7 +222,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_prefers_hashtag_over_comment_cta_boilerplate(self):
-        from module.source_folders import UNKNOWN_AUTHOR_FOLDER, archive_source_folder, extract_message_body_title
+        from module.domain.archive_naming.source_folders import UNKNOWN_AUTHOR_FOLDER, archive_source_folder, extract_message_body_title
 
         caption = (
             '#情侣日记\n'
@@ -258,7 +258,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_hashtag_title_skips_topic_denylist_tags(self):
-        from module.source_folders import extract_message_body_title
+        from module.domain.archive_naming.source_folders import extract_message_body_title
 
         message = SimpleNamespace(
             id=100,
@@ -277,7 +277,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertIsNone(extract_message_body_title(message))
 
     def test_archive_hashtag_title_takes_first_usable_tag_on_line(self):
-        from module.source_folders import extract_message_body_title
+        from module.domain.archive_naming.source_folders import extract_message_body_title
 
         message = SimpleNamespace(
             id=101,
@@ -295,7 +295,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertEqual('#南南想吃糖', extract_message_body_title(message))
 
     def test_archive_keeps_leading_body_title_over_trailing_hashtags(self):
-        from module.source_folders import archive_source_folder, extract_message_body_title
+        from module.domain.archive_naming.source_folders import archive_source_folder, extract_message_body_title
 
         caption = '继父出差了妈妈自己在家\n作者：#示例作者\n#示例社区 #标签\n'
         message = SimpleNamespace(
@@ -320,7 +320,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_author_signature_unaffected_when_hashtag_is_leaf_title(self):
-        from module.source_folders import archive_source_folder, extract_message_body_title
+        from module.domain.archive_naming.source_folders import archive_source_folder, extract_message_body_title
 
         caption = '作者：#真作者\n#主题标签\n进入评论区置顶查看资源\n'
         message = SimpleNamespace(
@@ -345,7 +345,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_title_source_prefers_hashtag_over_hard_title(self):
-        from module.source_folders import archive_source_folder, extract_message_body_title
+        from module.domain.archive_naming.source_folders import archive_source_folder, extract_message_body_title
 
         caption = (
             '#情侣日记\n'
@@ -395,7 +395,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_title_source_prefers_body_over_leading_hashtag(self):
-        from module.source_folders import archive_source_folder, extract_message_body_title
+        from module.domain.archive_naming.source_folders import archive_source_folder, extract_message_body_title
 
         caption = '#标签优先行\n继父出差了妈妈自己在家\n#文末标签\n'
         message = SimpleNamespace(
@@ -424,7 +424,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_title_source_title_skips_leading_hashtag_for_hard_title(self):
-        from module.source_folders import extract_message_body_title
+        from module.domain.archive_naming.source_folders import extract_message_body_title
 
         caption = (
             '#标签\n'
@@ -450,7 +450,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_title_source_falls_back_when_preferred_bucket_empty(self):
-        from module.source_folders import extract_message_body_title
+        from module.domain.archive_naming.source_folders import extract_message_body_title
 
         caption = '#唯可用标签\n进入评论区置顶查看资源\n'
         message = SimpleNamespace(
@@ -476,7 +476,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_normalize_archive_title_source_defaults_invalid_to_auto(self):
-        from module.source_folders import normalize_archive_title_source
+        from module.domain.archive_naming.source_folders import normalize_archive_title_source
 
         self.assertEqual('auto', normalize_archive_title_source(None))
         self.assertEqual('auto', normalize_archive_title_source(''))
@@ -485,7 +485,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertEqual('title', normalize_archive_title_source(' title '))
 
     def test_archive_skips_date_only_and_post_content_label(self):
-        from module.source_folders import extract_message_body_title
+        from module.domain.archive_naming.source_folders import extract_message_body_title
 
         message = SimpleNamespace(
             id=73465,
@@ -510,7 +510,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_media_group_picks_best_title_not_first_weak_caption(self):
-        from module.source_folders import resolve_forward_archive_source_folder
+        from module.domain.archive_naming.source_folders import resolve_forward_archive_source_folder
 
         weak = SimpleNamespace(
             id=73465,
@@ -552,7 +552,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_media_group_photo_and_video_share_min_id_and_best_title(self):
-        from module.source_folders import archive_source_folder_for_messages
+        from module.domain.archive_naming.source_folders import archive_source_folder_for_messages
 
         photo = SimpleNamespace(
             id=73464,
@@ -611,7 +611,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
 
     def test_resolve_forward_freezes_existing_title_and_keeps_post_id(self):
         """Once a post leaf has any description, later captions must not rename it."""
-        from module.source_folders import resolve_forward_archive_source_folder
+        from module.domain.archive_naming.source_folders import resolve_forward_archive_source_folder
 
         video = SimpleNamespace(
             id=73469,
@@ -640,7 +640,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_resolve_forward_freezes_title_and_keeps_author_without_flag(self):
-        from module.source_folders import resolve_forward_archive_source_folder
+        from module.domain.archive_naming.source_folders import resolve_forward_archive_source_folder
 
         long_title = '【4K原创】' + '超长标题内容测试' * 12
         message = SimpleNamespace(
@@ -671,7 +671,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertEqual(nested, re_resolved)
 
     def test_resolve_forward_enriches_id_only_once_and_keeps_unknown_author(self):
-        from module.source_folders import UNKNOWN_AUTHOR_FOLDER, resolve_forward_archive_source_folder
+        from module.domain.archive_naming.source_folders import UNKNOWN_AUTHOR_FOLDER, resolve_forward_archive_source_folder
 
         captioned = SimpleNamespace(
             id=93671,
@@ -727,7 +727,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_resolve_forward_lifts_author_but_freezes_titled_leaf(self):
-        from module.source_folders import UNKNOWN_AUTHOR_FOLDER, resolve_forward_archive_source_folder
+        from module.domain.archive_naming.source_folders import UNKNOWN_AUTHOR_FOLDER, resolve_forward_archive_source_folder
 
         message = SimpleNamespace(
             id=100,
@@ -749,7 +749,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_source_folder_falls_back_to_media_file_name_stem(self):
-        from module.source_folders import archive_source_folder, post_title_from_message
+        from module.domain.archive_naming.source_folders import archive_source_folder, post_title_from_message
 
         message = SimpleNamespace(
             id=88,
@@ -777,7 +777,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_source_folder_strips_leading_id_from_file_name_stem(self):
-        from module.source_folders import archive_source_folder
+        from module.domain.archive_naming.source_folders import archive_source_folder
 
         message = SimpleNamespace(
             id=198,
@@ -835,7 +835,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_source_folder_from_link_uses_message_id_without_title(self):
-        from module.source_folders import archive_source_folder
+        from module.domain.archive_naming.source_folders import archive_source_folder
 
         self.assertEqual(
             'swag_vip/730',
@@ -843,7 +843,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_resolve_forward_archive_source_folder_enriches_id_only_path(self):
-        from module.source_folders import resolve_forward_archive_source_folder
+        from module.domain.archive_naming.source_folders import resolve_forward_archive_source_folder
 
         trigger = SimpleNamespace(
             id=93670,
@@ -867,7 +867,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_resolve_forward_archive_source_folder_keeps_explicit_channel_folder(self):
-        from module.source_folders import resolve_forward_archive_source_folder
+        from module.domain.archive_naming.source_folders import resolve_forward_archive_source_folder
 
         bot_message = SimpleNamespace(
             id=99,
@@ -890,7 +890,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_archive_source_folder_for_comment_uses_parent_post(self):
-        from module.source_folders import archive_source_folder
+        from module.domain.archive_naming.source_folders import archive_source_folder
 
         parent = SimpleNamespace(
             id=100,
@@ -918,7 +918,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_supports_nested_source_folder(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -973,7 +973,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertIn(['rclone', 'mkdir', 'pikpak:Telegram/gokaidanbao/3404 - title'], calls)
 
     def test_rclone_archive_creates_folder_and_moves_unique_candidate(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1033,7 +1033,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_can_prepare_source_folder_without_file_metadata(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1061,7 +1061,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_does_not_move_ambiguous_candidates(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1091,7 +1091,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
 
     def test_rclone_archive_disambiguates_same_size_by_original_name_from_archive_name(self):
         """Bot ingest keeps original names; archive wants '{id} - {stem}.ext'."""
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1156,7 +1156,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_prefers_exact_ingest_name_over_pikpak_duplicate_suffix(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1217,7 +1217,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_picks_closest_mod_time_among_duplicate_suffix_matches(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1278,7 +1278,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_stays_ambiguous_when_name_and_time_cannot_break_tie(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1332,7 +1332,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertFalse(any(args[1] == 'moveto' for args in calls))
 
     def test_rclone_archive_stays_ambiguous_when_duplicate_suffix_times_tie(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1386,7 +1386,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertFalse(any(args[1] == 'moveto' for args in calls))
 
     def test_rclone_archive_does_not_guess_by_time_when_ingest_name_absent(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1441,7 +1441,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
 
     def test_rclone_archive_prefers_shallow_path_for_duplicate_full_archive_names(self):
         """Retry residue may leave the same archive basename under a ghost subdir."""
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         archive_name = '2937 - 075title.mp4'
         calls = []
@@ -1510,7 +1510,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_falls_back_to_non_recursive_lsjson_when_ghost_dirs_break_listing(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1576,7 +1576,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_can_match_photo_without_file_name_by_size_and_time(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1629,7 +1629,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertIn(['rclone', 'lsjson', 'pikpak:My Telegram', '--recursive', '--files-only'], calls)
 
     def test_rclone_archive_can_rename_tmp_ingest_file_to_desired_name(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1684,7 +1684,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_matches_original_name_by_default(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1752,7 +1752,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_matches_pikpak_separator_normalized_name(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1807,7 +1807,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_moves_unique_name_match_when_pikpak_size_differs(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
         pikpak_name = (
@@ -1872,7 +1872,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         )
 
     def test_rclone_archive_treats_existing_target_file_as_already_archived(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1917,7 +1917,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
 
     def test_rclone_archive_treats_missing_source_as_already_archived_when_target_unique(self):
         """Concurrent archive may move the ingest file before moveto; recover via target."""
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         calls = []
 
@@ -1988,7 +1988,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertTrue(any(args[1] == 'moveto' for args in calls))
 
     def test_disabled_archive_is_noop(self):
-        from module.pikpak_archive import build_pikpak_archive_client
+        from module.adapters.pikpak.archive import build_pikpak_archive_client
 
         client = build_pikpak_archive_client({'enable': False})
 
@@ -1998,7 +1998,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertEqual('disabled', result.status)
 
     def test_archive_disabled_with_remote_still_allows_ingest(self):
-        from module.pikpak_archive import build_pikpak_archive_client
+        from module.adapters.pikpak.archive import build_pikpak_archive_client
 
         calls = []
 
@@ -2028,7 +2028,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertTrue(any(c[1] == 'copyto' for c in calls))
 
     def test_transfer_items_persist_archive_fields(self):
-        from module.transfer_store import TransferStatus, TransferStore
+        from module.persistence.transfer_store import TransferStatus, TransferStore
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
@@ -2059,7 +2059,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
             self.assertEqual(1, item['archive_match_original_name'])
 
     def test_webui_settings_accept_pikpak_archive_config(self):
-        from module.web_ui import merge_allowed_settings
+        from module.adapters.webui.server import merge_allowed_settings
 
         settings = merge_allowed_settings(
             target={'target_profiles': {'pikpak': {'max_file_size': 1}}},
@@ -2081,7 +2081,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertEqual('pikpak', settings['target_profiles']['pikpak']['archive']['remote'])
 
     def test_resolve_poll_seconds_scales_with_large_file_size(self):
-        from module.pikpak_archive import RclonePikPakArchiveClient
+        from module.adapters.pikpak.archive import RclonePikPakArchiveClient
 
         client = RclonePikPakArchiveClient({
             'enable': True,
@@ -2333,7 +2333,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
         self.assertEqual('archive_success', archive_logs[0].get('stage'))
 
     def test_create_task_persists_watch_inline_execution_mode(self):
-        from module.transfer_store import TransferStore, ExecutionMode
+        from module.persistence.transfer_store import TransferStore, ExecutionMode
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
@@ -2346,7 +2346,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
             self.assertEqual(ExecutionMode.WATCH_INLINE, task['execution_mode'])
 
     def test_watch_inline_task_is_not_web_queue_schedulable(self):
-        from module.transfer_store import TransferStore, TransferStatus, ExecutionMode
+        from module.persistence.transfer_store import TransferStore, TransferStatus, ExecutionMode
         from module.webops.task_manager import WebUITaskManager
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
@@ -2363,7 +2363,7 @@ class SourceFolderArchiveCase(unittest.TestCase):
             self.assertFalse(manager.is_web_transfer_task_schedulable(task_id))
 
     def test_ensure_download_fallback_transfer_task_marks_single_item_assignment(self):
-        from module.transfer_store import TransferStore, ExecutionMode, TransferStatus
+        from module.persistence.transfer_store import TransferStore, ExecutionMode, TransferStatus
         from module.transfer.watch_inline import ensure_download_fallback_transfer_task
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:

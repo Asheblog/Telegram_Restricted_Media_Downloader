@@ -13,10 +13,10 @@ install_pyrogram_stub()
 sys.argv = [sys.argv[0]]
 
 from module.webops.task_manager import WebUITaskManager
-from module.enums import UploadStatus
-from module.task import UploadTask
-from module.transfer_store import TransferStore, TransferStatus
-from module.uploader import TelegramUploader
+from module.core.enums import UploadStatus
+from module.domain.transfer_state.models import UploadTask
+from module.persistence.transfer_store import TransferStore, TransferStatus
+from module.infra.uploader import TelegramUploader
 
 
 def import_downloader_class():

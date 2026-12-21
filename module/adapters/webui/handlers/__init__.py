@@ -4,6 +4,7 @@
 from . import (
     archive_author,
     auth,
+    events,
     media,
     misc,
     settings,
@@ -23,6 +24,7 @@ GET_DISPATCHERS = (
     setup_api.handle_get,
     tasks.handle_get,
     settings.handle_get,
+    events.handle_get,
     misc.handle_get,
     stats.handle_get,
     watches.handle_get,

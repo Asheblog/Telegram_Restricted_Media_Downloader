@@ -11,9 +11,9 @@ from unit_tests.pyrogram_stub import install_pyrogram_stub
 install_pyrogram_stub()
 sys.argv = [sys.argv[0]]
 
-from module.app import Application, DownloadFileName
+from module.core.app import Application, DownloadFileName
 from module.downloader import TelegramRestrictedMediaDownloader
-from module.enums import DownloadType
+from module.core.enums import DownloadType
 
 
 class AppFilenameCase(unittest.TestCase):

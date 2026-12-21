@@ -29,12 +29,12 @@ sys.argv = [_ORIGINAL_ARGV[0]]
 import module as trmd_module
 from module.core.media_types import MEDIA_TYPES_DEFAULT
 from module.core.message_filter_factory import build_runtime_message_filter
-from module.live_watch_manager import LiveWatchManager
+from module.transfer.live_watch import LiveWatchManager
 from module.ports import TransferTaskBusyError
-from module.pikpak_integration import PikpakIntegrationManager
-from module.transfer_store import ExecutionMode, TransferStatus, TransferStore
-from module.webui_view_model import WebUiViewModel
-from module.web_ui import WebUiServer
+from module.adapters.pikpak.integration import PikpakIntegrationManager
+from module.persistence.transfer_store import ExecutionMode, TransferStatus, TransferStore
+from module.adapters.webui.view_model import WebUiViewModel
+from module.adapters.webui.server import WebUiServer
 
 sys.argv = _ORIGINAL_ARGV
 
@@ -667,11 +667,11 @@ class TransferStoreWebUiCase(unittest.TestCase):
         self,
     ):
         config_module = import_with_clean_argv(
-            lambda: __import__("module.config", fromlist=["GlobalConfig", "UserConfig"])
+            lambda: __import__("module.core.config", fromlist=["GlobalConfig", "UserConfig"])
         )
         GlobalConfig = config_module.GlobalConfig
         UserConfig = config_module.UserConfig
-        from module.web_ui import merge_allowed_settings
+        from module.adapters.webui.server import merge_allowed_settings
 
         self.assertEqual(1, UserConfig.TEMPLATE["max_tasks"]["download"])
         self.assertEqual(1, UserConfig.TEMPLATE["max_tasks"]["upload"])
@@ -700,7 +700,7 @@ class TransferStoreWebUiCase(unittest.TestCase):
 
     def test_user_config_normalizes_runtime_numeric_settings(self):
         UserConfig = import_with_clean_argv(
-            lambda: __import__("module.config", fromlist=["UserConfig"])
+            lambda: __import__("module.core.config", fromlist=["UserConfig"])
         ).UserConfig
 
         config = UserConfig.normalize_runtime_numbers(
@@ -773,7 +773,7 @@ class TransferStoreWebUiCase(unittest.TestCase):
 
     def test_global_target_profile_archive_config_is_completed_recursively(self):
         GlobalConfig = import_with_clean_argv(
-            lambda: __import__("module.config", fromlist=["GlobalConfig"])
+            lambda: __import__("module.core.config", fromlist=["GlobalConfig"])
         ).GlobalConfig
 
         config = {
@@ -1765,7 +1765,7 @@ class TransferStoreWebUiCase(unittest.TestCase):
                     else None
                 ),
             )
-            from module.web_operations import _require_web_task_manager
+            from module.webops.operations import _require_web_task_manager
 
             manager = _require_web_task_manager(downloader)
             manager._enqueue_and_process_web_task = lambda tid: submitted.append(tid)
@@ -4966,7 +4966,7 @@ class TransferStoreWebUiCase(unittest.TestCase):
 
     def test_bot_forward_and_listen_forward_parse_discussion_reply_flag(self):
         Bot = import_with_clean_argv(
-            lambda: __import__("module.bot", fromlist=["Bot"])
+            lambda: __import__("module.adapters.bot.bot", fromlist=["Bot"])
         ).Bot
 
         bot = object.__new__(Bot)
@@ -5555,7 +5555,7 @@ class TransferStoreWebUiCase(unittest.TestCase):
 
     def test_live_watch_today_count_respects_client_timezone_offset(self):
         fixed_now = datetime.datetime(2026, 7, 10, 2, 0, 0, tzinfo=datetime.UTC)
-        with patch("module.transfer_store.datetime.datetime") as dt_mock:
+        with patch("module.persistence.transfer_store.datetime.datetime") as dt_mock:
             dt_mock.now.return_value = fixed_now
             dt_mock.UTC = datetime.UTC
             dt_mock.timedelta = datetime.timedelta
