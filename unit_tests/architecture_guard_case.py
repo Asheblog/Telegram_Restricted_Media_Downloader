@@ -361,6 +361,35 @@ class ArchitectureGuardCase(unittest.TestCase):
         self.assertEqual(set(), shims, "legacy top-level compatibility shims must not exist")
         self.assertEqual(EXPECTED_TOP_LEVEL_REAL, real)
 
+    def test_entrypoints_and_scripts_have_no_legacy_shim_imports(self):
+        repo_root = MODULE_DIR.parent
+        targets = [repo_root / "main.py", repo_root / "build.py"]
+        scripts_dir = repo_root / "scripts"
+        if scripts_dir.is_dir():
+            targets.extend(sorted(scripts_dir.rglob("*.py")))
+        targets.extend(sorted(MODULE_DIR.rglob("*.py")))
+        violations = []
+        for path in targets:
+            if "__pycache__" in path.parts:
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for item in node.names:
+                        parts = item.name.split(".")
+                        if len(parts) >= 2 and parts[0] == "module" and parts[1] in OLD_TOP_LEVEL_NAMES:
+                            violations.append(f"{path}:{node.lineno} imports {item.name}")
+                elif isinstance(node, ast.ImportFrom):
+                    mod = node.module or ""
+                    parts = mod.split(".")
+                    if len(parts) >= 2 and parts[0] == "module" and parts[1] in OLD_TOP_LEVEL_NAMES:
+                        violations.append(f"{path}:{node.lineno} imports from {mod}")
+                    elif mod == "module":
+                        for item in node.names:
+                            if item.name in OLD_TOP_LEVEL_NAMES:
+                                violations.append(f"{path}:{node.lineno} imports {item.name} from module")
+        self.assertEqual([], violations)
+
 
 if __name__ == "__main__":
     unittest.main()

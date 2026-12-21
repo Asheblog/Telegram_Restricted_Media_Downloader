@@ -118,6 +118,7 @@ jobs:
               if parts[-1] == "__init__":
                   parts.pop()
               mods.append(".".join(parts))
+          mods.append("main")
           failed = []
           for name in mods:
               try:

@@ -5,7 +5,7 @@
 # File:main.py
 from module.bootstrap import initialize
 from module.downloader import TelegramRestrictedMediaDownloader
-from module.util import check_environ
+from module.utils.runtime_support import check_environ
 
 if __name__ == "__main__":
     initialize()
