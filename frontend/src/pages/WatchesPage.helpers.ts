@@ -227,6 +227,16 @@ export function watchDisplayCounts(watch: {
   };
 }
 
+export function watchForwardStatLabels(watch: {
+  today_count?: number;
+  event_count?: number;
+}, lang: Lang = 'zh'): { todayLabel: string; totalLabel: string } {
+  return {
+    todayLabel: `${watchCopy(lang, 'today')} ${Number(watch.today_count ?? 0)}`,
+    totalLabel: `${watchCopy(lang, 'allTime')} ${Number(watch.event_count ?? 0)}`,
+  };
+}
+
 export function buildWatchPayload(input: WatchFormPayloadInput): Record<string, unknown> {
   const parsedDelay = input.commentDelay.trim() === '' ? null : Number(input.commentDelay);
   const isDownload = input.formType === 'download';

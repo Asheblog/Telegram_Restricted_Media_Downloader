@@ -137,6 +137,9 @@ export interface WatchModel {
   download_total_count?: number;
   download_success_count?: number;
   download_failed_count?: number;
+  today_count?: number;
+  event_count?: number;
+  deferred_comment_count?: number;
   [key: string]: unknown;
 }
 
@@ -154,6 +157,7 @@ export interface WatchEventModel {
 export interface WatchEventsResponse {
   events: WatchEventModel[];
   total: number;
+  today_only?: boolean;
   status_counts?: Record<string, number>;
 }
 

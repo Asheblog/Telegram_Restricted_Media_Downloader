@@ -14,6 +14,7 @@ import {
   validateTopicIds,
   validateWatchForm,
   watchDisplayCounts,
+  watchForwardStatLabels,
   watchMediaTypeOptions,
 } from './WatchesPage.helpers';
 
@@ -97,6 +98,14 @@ describe('Watches page helpers', () => {
     expect(
       watchDisplayCounts({ type: 'download', download_queue_count: 2, download_completed_count: 5 }),
     ).toEqual({ primary: '队列 2', detail: '已完成 5' });
+    expect(watchForwardStatLabels({ today_count: 3, event_count: 12 })).toEqual({
+      todayLabel: '今日 3',
+      totalLabel: '共 12',
+    });
+    expect(watchForwardStatLabels({ today_count: 0, event_count: 5 }, 'en')).toEqual({
+      todayLabel: 'Today 0',
+      totalLabel: 'Total 5',
+    });
   });
 
   it('preserves an existing watch override when no picker options are loaded yet', () => {

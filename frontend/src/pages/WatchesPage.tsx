@@ -42,6 +42,7 @@ import {
   validateTopicIds,
   validateWatchForm,
   watchDisplayCounts,
+  watchForwardStatLabels,
   watchMediaTypeOptionsFromSettings,
   type MediaTypesState,
   type WatchMediaTypeOption,
@@ -177,6 +178,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
 
   const [tab, setTab] = useState<WatchTab>('active');
   const [selectedWatchId, setSelectedWatchId] = useState<string | null>(null);
+  const [eventTodayOnly, setEventTodayOnly] = useState(false);
   const [eventFilter, setEventFilter] = useState<'' | 'success' | 'skipped' | 'failure'>('');
   const [eventPageSize, setEventPageSize] = useState(INSPECTOR_PAGE_SIZE);
   const [eventOffset, setEventOffset] = useState(0);
@@ -218,12 +220,13 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const mediaTypeOptionValues = mediaTypeOptions.map((option) => option.value);
 
   const eventsQuery = useQuery({
-    queryKey: ['watch-events', selectedWatchId, eventFilter, eventOffset, eventPageSize],
+    queryKey: ['watch-events', selectedWatchId, eventTodayOnly, eventFilter, eventOffset, eventPageSize],
     queryFn: () => {
       const qs = new URLSearchParams({
         limit: String(eventPageSize),
         offset: String(eventOffset),
       });
+      if (eventTodayOnly) qs.set('today', '1');
       if (eventFilter) qs.set('status', eventFilter);
       return api.get<WatchEventsResponse>(
         withTzQuery(
@@ -234,7 +237,11 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     enabled: Boolean(selectedWatchId) && (tab === 'active' || tab === 'forward'),
     // Keep this stream's counts available without rendering the previous page's rows.
     placeholderData: (previous, query) => (
-      query?.queryKey[1] === selectedWatchId && query.queryKey[2] === eventFilter ? previous : undefined
+      query?.queryKey[1] === selectedWatchId
+        && query.queryKey[2] === eventTodayOnly
+        && query.queryKey[3] === eventFilter
+        ? previous
+        : undefined
     ),
     refetchInterval: 10000,
   });
@@ -347,6 +354,70 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     setSelectedWatchId(id);
     setEventOffset(0);
     setLocalOffset(0);
+  }
+
+  function selectWatchEventScope(id: string, todayOnly: boolean) {
+    setSelectedWatchId(id);
+    setEventTodayOnly(todayOnly);
+    setEventFilter('');
+    setEventOffset(0);
+    setLocalOffset(0);
+    if (tab === 'deferred') setTab('active');
+  }
+
+  function setEventScope(todayOnly: boolean) {
+    if (eventTodayOnly === todayOnly) return;
+    setEventTodayOnly(todayOnly);
+    setEventOffset(0);
+  }
+
+  function renderForwardStats(w: WatchModel, rawWatch: WatchModel, selected: boolean, detail: string) {
+    const labels = watchForwardStatLabels(rawWatch, lang);
+    const streamVisible = tab === 'active' || tab === 'forward';
+    const todayActive = selected && streamVisible && eventTodayOnly;
+    const allActive = selected && streamVisible && !eventTodayOnly;
+    return (
+      <>
+        <div className="flex flex-wrap items-center gap-0.5">
+          <button
+            type="button"
+            aria-pressed={todayActive}
+            title={watchCopy(lang, 'viewTodayEvents')}
+            onClick={(e) => {
+              e.stopPropagation();
+              selectWatchEventScope(w.id, true);
+            }}
+            className={
+              todayActive
+                ? 'px-1.5 py-0.5 rounded-[5px] bg-surface text-accent font-semibold border border-[var(--color-text-accent)]/35 cursor-pointer'
+                : 'px-1 py-0.5 rounded-[5px] text-secondary hover:text-accent hover:bg-hover/70 underline decoration-dashed decoration-muted/60 underline-offset-2 hover:decoration-accent cursor-pointer transition-colors'
+            }
+          >
+            {labels.todayLabel}
+          </button>
+          <span className="text-muted mx-0.5" aria-hidden="true">
+            /
+          </span>
+          <button
+            type="button"
+            aria-pressed={allActive}
+            title={watchCopy(lang, 'viewAllEvents')}
+            onClick={(e) => {
+              e.stopPropagation();
+              selectWatchEventScope(w.id, false);
+            }}
+            className={
+              allActive
+                ? 'px-1.5 py-0.5 rounded-[5px] bg-surface text-accent font-semibold border border-[var(--color-text-accent)]/35 cursor-pointer'
+                : 'px-1 py-0.5 rounded-[5px] text-secondary hover:text-accent hover:bg-hover/70 underline decoration-dashed decoration-muted/60 underline-offset-2 hover:decoration-accent cursor-pointer transition-colors'
+            }
+          >
+            {labels.totalLabel}
+          </button>
+        </div>
+        <div className="text-[11px] text-muted">{detail}</div>
+      </>
+    );
   }
 
   function resetFormStates() {
@@ -602,8 +673,14 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                               <StatusBadge status={w.status} />
                             </td>
                             <td className="py-2.5 px-2.5 mono text-[12px] text-secondary whitespace-nowrap">
-                              <div>{counts.primary}</div>
-                              <div className="text-[11px] text-muted">{counts.detail}</div>
+                              {w.type === 'forward' ? (
+                                renderForwardStats(w, rawWatch, selected, counts.detail)
+                              ) : (
+                                <>
+                                  <div>{counts.primary}</div>
+                                  <div className="text-[11px] text-muted">{counts.detail}</div>
+                                </>
+                              )}
                             </td>
                             <td className="py-2.5 px-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                               <div className="flex items-center justify-end gap-1">
@@ -677,8 +754,14 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                             {w.target_link || (w.type === 'download' ? watchCopy(lang, 'local') : '—')}
                           </span>
                           <div className="mono min-w-0">
-                            <div>{counts.primary}</div>
-                            <div className="text-[11px] text-muted">{counts.detail}</div>
+                            {w.type === 'forward' ? (
+                              renderForwardStats(w, rawWatch, selected, counts.detail)
+                            ) : (
+                              <>
+                                <div>{counts.primary}</div>
+                                <div className="text-[11px] text-muted">{counts.detail}</div>
+                              </>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center justify-end gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
@@ -912,6 +995,33 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                   </div>
                 ) : (
                   <>
+                    <div
+                      role="group"
+                      aria-label={watchCopy(lang, 'eventScope')}
+                      className="inline-flex items-center rounded-[8px] bg-subtle p-0.5 gap-0.5 self-start"
+                    >
+                      {([
+                        [true, watchCopy(lang, 'scopeToday')],
+                        [false, watchCopy(lang, 'scopeAll')],
+                      ] as const).map(([todayOnly, label]) => {
+                        const active = eventTodayOnly === todayOnly;
+                        return (
+                          <button
+                            key={todayOnly ? 'today' : 'all'}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => setEventScope(todayOnly)}
+                            className={
+                              active
+                                ? 'px-2.5 py-1 rounded-[6px] text-[12px] font-medium bg-surface text-primary shadow-xs cursor-pointer'
+                                : 'px-2.5 py-1 rounded-[6px] text-[12px] text-secondary hover:text-primary cursor-pointer'
+                            }
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {(
                         [
@@ -955,7 +1065,9 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                       ) : eventsLoading ? (
                         <div role="status" className="py-8 text-center text-[13px] text-muted">{watchCopy(lang, 'eventsLoading')}</div>
                       ) : (eventsQuery.data?.events ?? []).length === 0 ? (
-                        <div className="py-8 text-center text-[13px] text-muted">{watchCopy(lang, 'eventsEmpty')}</div>
+                        <div className="py-8 text-center text-[13px] text-muted">
+                          {watchCopy(lang, eventTodayOnly ? 'eventsTodayEmpty' : 'eventsEmpty')}
+                        </div>
                       ) : (
                         (eventsQuery.data?.events ?? []).map((ev) => (
                           <div key={ev.id} className="rounded-[8px] bg-subtle px-2.5 py-2 space-y-1">
@@ -964,8 +1076,8 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                                 <span className="mono text-[12px] text-accent">
                                   #{ev.source_message_id ?? ev.id}
                                 </span>
-                                <span className="mono text-[11px] text-muted">
-                                  {formatClock(ev.created_at)}
+                                <span className="mono text-[11px] text-muted" title={formatTime(ev.created_at)}>
+                                  {eventTodayOnly ? formatClock(ev.created_at) : formatTime(ev.created_at)}
                                 </span>
                               </div>
                               <StatusBadge status={ev.status} />

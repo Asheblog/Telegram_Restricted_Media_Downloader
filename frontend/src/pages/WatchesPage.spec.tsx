@@ -1,15 +1,17 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WatchesPage } from './WatchesPage';
 import { api } from '../api/client';
 import type { WatchEventsResponse } from '../api/types';
+import { formatClock, formatTime } from '../lib/format';
 import { ToastProvider } from '../components/ui';
 import { I18nProvider, useI18n } from '../contexts/I18nContext';
 
 const WATCH = {
   id: 'watch-forward', type: 'forward', source_link: 'https://t.me/example_watch_forward',
   target_link: 'https://t.me/example_watch_target', status: 'running',
+  today_count: 3, event_count: 20, deferred_comment_count: 0,
 };
 
 const DOWNLOAD_WATCH = {
@@ -221,5 +223,116 @@ describe('WatchesPage local inspector pagination', () => {
     fireEvent.click(screen.getByRole('button', { name: '评论区延迟队列' }));
     expect(await screen.findByText('#107')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '上一页' })).toBeDisabled();
+  });
+});
+
+describe('WatchesPage event scope filtering', () => {
+  it('switches between today and all-time via clickable stat buttons and inspector scope toggle', async () => {
+    const eventCalls: URL[] = [];
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      const url = new URL(path, 'http://localhost');
+      if (url.pathname === '/api/watches') return { watches: [WATCH, DOWNLOAD_WATCH] } as never;
+      if (url.pathname === '/api/settings') return { settings: {}, schema: {} } as never;
+      if (url.pathname.endsWith('/events')) {
+        eventCalls.push(url);
+        const isToday = url.searchParams.get('today') === '1';
+        const status = url.searchParams.get('status');
+        const total = isToday ? (status === 'success' ? 2 : 3) : (status === 'success' ? 15 : 20);
+        return {
+          total,
+          today_only: isToday,
+          status_counts: isToday
+            ? { all: 3, success: 2, skipped: 1, failure: 0 }
+            : { all: 20, success: 15, skipped: 5, failure: 0 },
+          events: [{
+            id: isToday ? 1 : 2,
+            watch_id: WATCH.id,
+            status: 'success',
+            message: isToday ? '今日事件 #1' : '历史事件 #2',
+            created_at: isToday ? '2026-12-22T01:02:03Z' : '2026-12-21T04:05:06Z',
+          }],
+        } as never;
+      }
+      throw new Error('Unexpected request: ' + path);
+    });
+
+    mountWatches();
+    const table = await screen.findByRole('table');
+    const todayBtn = within(table).getByRole('button', { name: '今日 3' });
+    const allBtn = within(table).getByRole('button', { name: '共 20' });
+
+    fireEvent.click(todayBtn);
+    expect(await screen.findByText('今日事件 #1')).toBeInTheDocument();
+    expect(todayBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(allBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('group', { name: '事件时间范围' })).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: '事件时间范围' })).getByRole('button', { name: '今日' })).toHaveAttribute('aria-pressed', 'true');
+    expect(eventCalls.at(-1)?.searchParams.get('today')).toBe('1');
+    expect(eventCalls.at(-1)?.searchParams.get('offset')).toBe('0');
+    expect(eventCalls.at(-1)?.searchParams.get('status')).toBeNull();
+    expect(eventCalls.at(-1)?.searchParams.get('tz_offset')).not.toBeNull();
+    expect(screen.queryByText('第 2 / 3 页')).not.toBeInTheDocument();
+    expect(screen.getByText(formatClock('2026-12-22T01:02:03Z'))).toBeInTheDocument();
+
+    fireEvent.click(allBtn);
+    expect(await screen.findByText('历史事件 #2')).toBeInTheDocument();
+    expect(allBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByRole('group', { name: '事件时间范围' })).getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
+    expect(eventCalls.at(-1)?.searchParams.get('today')).toBeNull();
+    expect(screen.getByText(formatTime('2026-12-21T04:05:06Z'))).toBeInTheDocument();
+
+    // Switching scope in the inspector preserves the active status filter.
+    fireEvent.click(within(screen.getByRole('group', { name: '事件时间范围' })).getByRole('button', { name: '今日' }));
+    expect(await screen.findByText('今日事件 #1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '成功 2' }));
+    expect(await screen.findByText('今日事件 #1')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('group', { name: '事件时间范围' })).getByRole('button', { name: '全部时间' }));
+    expect(await screen.findByText('历史事件 #2')).toBeInTheDocument();
+    expect(eventCalls.at(-1)?.searchParams.get('today')).toBeNull();
+    expect(eventCalls.at(-1)?.searchParams.get('status')).toBe('success');
+    expect(eventCalls.at(-1)?.searchParams.get('offset')).toBe('0');
+  });
+
+  it('shows today-empty copy in Chinese and English and opens event stream from deferred tab', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      const url = new URL(path, 'http://localhost');
+      if (url.pathname === '/api/watches') return { watches: [WATCH] } as never;
+      if (url.pathname === '/api/settings') return { settings: {}, schema: {} } as never;
+      if (url.pathname.endsWith('/events')) {
+        const isToday = url.searchParams.get('today') === '1';
+        return {
+          total: isToday ? 0 : 1,
+          today_only: isToday,
+          status_counts: { all: isToday ? 0 : 1, success: isToday ? 0 : 1, skipped: 0, failure: 0 },
+          events: isToday ? [] : [{
+            id: 9, watch_id: WATCH.id, status: 'success', message: '历史事件', created_at: '2026-12-21T00:00:00Z',
+          }],
+        } as never;
+      }
+      if (url.pathname.endsWith('/deferred-comments')) return { captures: [] } as never;
+      throw new Error('Unexpected request: ' + path);
+    });
+
+    mountWatches();
+    fireEvent.click(await screen.findByRole('button', { name: '评论区延迟队列' }));
+    const table = await screen.findByRole('table');
+    fireEvent.click(within(table).getByRole('button', { name: '今日 3' }));
+    expect(await screen.findByText('今日暂无事件记录')).toBeInTheDocument();
+
+    cleanup();
+    const englishClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <I18nProvider>
+        <LanguageControl />
+        <QueryClientProvider client={englishClient}>
+          <ToastProvider><WatchesPage sseLive /></ToastProvider>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Switch test language' }));
+    const englishTable = await screen.findByRole('table');
+    const todayBtnEn = within(englishTable).getByRole('button', { name: 'Today 3' });
+    fireEvent.click(todayBtnEn);
+    expect(await screen.findByText('No events today')).toBeInTheDocument();
   });
 });

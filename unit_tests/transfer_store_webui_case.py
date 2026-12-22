@@ -5605,6 +5605,44 @@ class TransferStoreWebUiCase(unittest.TestCase):
                 server_watch = manager.list_watches(tz_offset_minutes=-480)[0]
                 self.assertEqual(1, server_watch["today_count"])
 
+                # Earlier event on the previous UTC/local day must appear only in all-time queries.
+                store.add_live_watch_event(
+                    watch_id=watch_id,
+                    source_chat_id="source",
+                    source_message_id=8,
+                    target_chat_id="target",
+                    target_link="https://t.me/target",
+                    status=TransferStatus.SKIPPED,
+                    message="previous day event",
+                )
+                with store.connect() as conn:
+                    conn.execute(
+                        "UPDATE live_watch_events SET created_at = ? WHERE watch_id = ? AND source_message_id = 8",
+                        ("2026-07-09T15:59:59+00:00", watch_id),
+                    )
+
+                today_result = manager.list_watch_events(
+                    watch_id, limit=10, offset=0, today_only=True, tz_offset_minutes=-480
+                )
+                self.assertTrue(today_result["today_only"])
+                self.assertEqual(1, today_result["total"])
+                self.assertEqual(1, len(today_result["events"]))
+                self.assertEqual(9, today_result["events"][0]["source_message_id"])
+                self.assertEqual(
+                    {"all": 1, "success": 1, "skipped": 0, "failure": 0},
+                    today_result["status_counts"],
+                )
+
+                all_result = manager.list_watch_events(
+                    watch_id, limit=10, offset=0, today_only=False, tz_offset_minutes=-480
+                )
+                self.assertFalse(all_result["today_only"])
+                self.assertEqual(2, all_result["total"])
+                self.assertEqual(
+                    {"all": 2, "success": 1, "skipped": 1, "failure": 0},
+                    all_result["status_counts"],
+                )
+
     def test_webui_task_model_exposes_active_transfer_progress_and_speed(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             store = TransferStore(directory=directory)
