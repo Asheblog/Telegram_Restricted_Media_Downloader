@@ -25,7 +25,7 @@ import {
   useToast,
 } from '../components/ui';
 import { formatBytes, formatSpeed } from '../lib/format';
-import { describeTaskProgress } from '../lib/taskProgress';
+import { countRunningOrQueuedWatchTasks, describeTaskProgress } from '../lib/taskProgress';
 import { getSettingValue } from '../lib/settingsPatch';
 import { useI18n } from '../contexts/I18nContext';
 import type { ViewKey } from '../lib/routes';
@@ -85,9 +85,13 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
 
   const activeTasks = tasks.filter((t) => t.status === 'running' || t.status === 'pending');
   const watchInlineActiveTasks = tasksQuery.data?.watch_inline_active_tasks ?? [];
-  const watchInlineActiveCount =
-    tasksQuery.data?.watch_inline_stats?.active ?? watchInlineActiveTasks.length;
-  const combinedActiveTasks = [...watchInlineActiveTasks, ...activeTasks];
+  const watchStats = tasksQuery.data?.watch_inline_stats;
+  const watchInlineActiveCount = watchStats ? countRunningOrQueuedWatchTasks(watchStats) : watchInlineActiveTasks.length;
+  // Alternate sources so a burst of either task type cannot fill the whole preview.
+  const combinedActiveTasks = Array.from({ length: 6 }, (_, i) => [
+    ...activeTasks.slice(i, i + 1),
+    ...watchInlineActiveTasks.slice(i, i + 1),
+  ]).flat().slice(0, 6);
   const failedItems = (failedMediaQuery.data?.transfer_items.items ?? []).filter((it) => it.status === 'failure');
   const failedItemCount = taskStats?.failed_items ?? failedItems.length;
 
@@ -292,7 +296,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
               </div>
             ) : (
               <div className="space-y-2.5">
-                {combinedActiveTasks.slice(0, 6).map((task) => {
+                {combinedActiveTasks.map((task) => {
                   const progress = describeTaskProgress(task, lang);
                   const isFallbackWatch = progress.isWatchInline;
                   const speed = progress.speedBps;

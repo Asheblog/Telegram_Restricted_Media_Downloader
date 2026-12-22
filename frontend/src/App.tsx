@@ -19,6 +19,7 @@ import { SystemLogsPage } from './pages/SystemLogsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { pathFromView, viewFromPath, workspaceForView, type ViewKey } from './lib/routes';
 import { getSettingValue } from './lib/settingsPatch';
+import { countRunningOrQueuedWatchTasks } from './lib/taskProgress';
 import { useI18n } from './contexts/I18nContext';
 
 export function App() {
@@ -114,6 +115,7 @@ export function App() {
 
   const workspace: NavWorkspace = workspaceForView(view);
   const stats = tasksQuery.data?.task_stats;
+  const watchStats = tasksQuery.data?.watch_inline_stats;
 
   return (
     <AppShell
@@ -123,7 +125,8 @@ export function App() {
       sseStatus={sseStatus}
       activeRemote={activeRemote}
       counts={{
-        activeTasks: (stats?.running_tasks ?? 0) + (stats?.pending_tasks ?? 0) + (tasksQuery.data?.watch_inline_stats?.active ?? 0),
+        activeTasks: (stats?.running_tasks ?? 0) + (stats?.pending_tasks ?? 0)
+          + (watchStats ? countRunningOrQueuedWatchTasks(watchStats) : 0),
         watches: watchesQuery.data?.watches?.length ?? 0,
         failedItems: stats?.failed_items ?? 0,
       }}

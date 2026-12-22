@@ -413,4 +413,25 @@ describe('WatchesPage event scope filtering', () => {
     expect(screen.getByText(/30%/)).toBeInTheDocument();
     expect(screen.getByText(/2\.00 MB\/s/)).toBeInTheDocument();
   });
+
+  it('opens the fallback inspector from a watch with only failed transfers', async () => {
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      const url = new URL(path, 'http://localhost');
+      if (url.pathname === '/api/watches') return { watches: [{ ...WATCH, download_failed_count: 1 }] } as never;
+      if (url.pathname === '/api/settings') return { settings: {}, schema: {} } as never;
+      if (url.pathname.endsWith('/download-tasks')) {
+        return {
+          counts: { active: 0, completed: 0, failed: 1 },
+          tasks: [{ id: 100, status: 'failure', display_file_name: 'failed-clip.mp4', error_message: 'upload timed out' }],
+        } as never;
+      }
+      throw new Error('Unexpected request: ' + path);
+    });
+
+    mountWatches();
+    const table = await screen.findByRole('table');
+    fireEvent.click(within(table).getByRole('button', { name: '回退失败 1' }));
+    expect(await screen.findByText('failed-clip.mp4')).toBeInTheDocument();
+    expect(screen.getByText('upload timed out')).toBeInTheDocument();
+  });
 });

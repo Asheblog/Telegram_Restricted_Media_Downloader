@@ -1,4 +1,4 @@
-import type { TaskItemModel, TaskModel } from '../api/types';
+import type { TaskItemModel, TaskModel, WatchInlineTaskCounts } from '../api/types';
 import type { Lang } from '../contexts/I18nContext';
 import { formatBytes, formatSpeed } from './format';
 
@@ -55,6 +55,10 @@ export interface TaskProgressSummary {
   summaryText: string;
 }
 
+export function countRunningOrQueuedWatchTasks(counts: WatchInlineTaskCounts): number {
+  return counts.running + counts.pending;
+}
+
 export function describeTaskProgress(
   task: TaskModel,
   lang: Lang = 'zh',
@@ -65,7 +69,7 @@ export function describeTaskProgress(
   const currentBytes = Number(task.active_progress_current || 0);
   const totalBytes = Number(task.active_progress_total || 0);
   const speedBps = Number(
-    task.active_speed_bps || task.download_speed_bps || task.upload_speed_bps || 0,
+    task.active_speed_bps ?? (task.download_speed_bps || task.upload_speed_bps || 0),
   );
   const hasByteProgress = isActive && (totalBytes > 0 || currentBytes > 0);
   const computedPercent =
@@ -118,25 +122,17 @@ export function describeItemProgress(
   item: TaskItemModel,
   lang: Lang = 'zh',
 ): TaskProgressSummary {
-  const active = item.status === 'running' || item.status === 'pending';
-  const phase = !active
-    ? ''
-    : (item.phase === 'uploading' || Number(item.upload_current || 0) > 0
-      ? 'uploading'
-      : item.phase || 'downloading');
-  const currentBytes = phase === 'uploading'
-    ? Number(item.upload_current || 0)
-    : Number(item.download_current || 0);
-  const totalBytes = (phase === 'uploading'
-    ? Number(item.upload_total || 0)
-    : Number(item.download_total || 0)) || Number(item.file_size || 0);
-  const speedBps = phase === 'uploading'
-    ? Number(item.upload_speed_bps || 0)
-    : Number(item.download_speed_bps || 0);
+  const running = item.status === 'running';
+  const queued = item.status === 'pending';
+  const phase = running ? item.phase || 'downloading' : queued ? 'pending' : '';
+  const uploading = phase === 'uploading';
+  const currentBytes = running ? Number((uploading ? item.upload_current : item.download_current) || 0) : 0;
+  const totalBytes = running ? Number((uploading ? item.upload_total : item.download_total) || item.file_size || 0) : 0;
+  const speedBps = running ? Number((uploading ? item.upload_speed_bps : item.download_speed_bps) || 0) : 0;
   const activePercent = clampPercent(
     totalBytes > 0 ? Math.round((currentBytes / totalBytes) * 100) : 0,
   );
-  const hasByteProgress = active && (totalBytes > 0 || currentBytes > 0);
+  const hasByteProgress = totalBytes > 0 || currentBytes > 0;
   const phaseText = phaseLabel(phase, lang);
   const parts: string[] = [];
   if (phaseText) parts.push(phaseText);
@@ -144,18 +140,18 @@ export function describeItemProgress(
     const byteText = buildByteProgressText(currentBytes, totalBytes, activePercent, lang);
     if (byteText) parts.push(byteText);
   }
-  if (active && speedBps > 0) {
+  if (speedBps > 0) {
     parts.push(formatSpeed(speedBps));
   }
   return {
-    isActive: active,
+    isActive: running || queued,
     isWatchInline: false,
     phaseText,
     speedBps,
     currentBytes,
     totalBytes,
     activePercent,
-    barPercent: active && hasByteProgress
+    barPercent: hasByteProgress
       ? activePercent
       : item.status === 'success' || item.status === 'skipped'
         ? 100

@@ -99,6 +99,7 @@ class TasksMixin:
         exclude_execution_mode: Optional[str] = None,
         watch_id: Optional[str] = None,
         statuses: Optional[Sequence[str]] = None,
+        priority_statuses: Optional[Sequence[str]] = None,
     ) -> List[Dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -117,13 +118,21 @@ class TasksMixin:
             clauses.append(f"status IN ({placeholders})")
             params.extend(status_list)
         where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        order_sql = "id DESC"
+        if priority_statuses:
+            priority_list = list(priority_statuses)
+            priority_placeholders = ", ".join("?" for _ in priority_list)
+            order_sql = (
+                f"CASE WHEN status IN ({priority_placeholders}) THEN 0 ELSE 1 END, id DESC"
+            )
+            params.extend(priority_list)
         params.append(limit)
         with self.connect() as conn:
             rows = conn.execute(
                 f"""
                 SELECT * FROM transfer_tasks
                 {where_sql}
-                ORDER BY id DESC
+                ORDER BY {order_sql}
                 LIMIT ?
                 """,
                 tuple(params),

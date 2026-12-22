@@ -429,17 +429,19 @@ describe('TransfersPage', () => {
 
   it('loads watch fallback tasks with live byte progress and speed', async () => {
     const calls: string[] = [];
+    const counts = { total: 102, active: 3, running: 1, pending: 1, paused: 1, completed: 99, failed: 0 };
     mockFetch((url) => {
       calls.push(url);
       if (url === '/api/tasks') {
         return jsonResponse({
           ...tasksResponse,
-          watch_inline_stats: { total: 1, active: 1, running: 1, pending: 0, paused: 0, completed: 0, failed: 0 },
+          watch_inline_stats: counts,
         });
       }
-      if (url === '/api/tasks?execution_mode=watch_inline&limit=100') {
+      if (url === '/api/tasks?execution_mode=watch_inline&limit=100' ||
+          url === '/api/tasks?execution_mode=watch_inline&limit=100&status=running') {
         return jsonResponse({
-          counts: { total: 1, active: 1, running: 1, pending: 0, paused: 0, completed: 0, failed: 0 },
+          counts,
           tasks: [{
             ...tasksResponse.tasks[0],
             id: 88,
@@ -470,5 +472,8 @@ describe('TransfersPage', () => {
     expect(within(table).getByText(/40%/)).toBeInTheDocument();
     expect(within(table).getByText(/512 KB\/s/)).toBeInTheDocument();
     expect(calls).toContain('/api/tasks?execution_mode=watch_inline&limit=100');
+    fireEvent.click(screen.getByRole('button', { name: '运行/排队 2' }));
+    expect(await within(await screen.findByRole('table')).findByText('telegram-fallback.mp4')).toBeInTheDocument();
+    expect(calls).toContain('/api/tasks?execution_mode=watch_inline&limit=100&status=running');
   });
 });

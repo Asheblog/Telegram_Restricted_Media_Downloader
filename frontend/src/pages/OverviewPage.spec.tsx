@@ -24,9 +24,9 @@ it('labels each active-task count and exposes the failed-items KPI as a button',
 it('shows active watch_inline fallback progress and speed on OverviewPage', () => {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, enabled: false } } });
   client.setQueryData(['tasks'], {
-    tasks: [],
-    task_stats: { running_tasks: 0, pending_tasks: 0, paused_tasks: 0, failed_items: 0, total_tasks: 0, completed_tasks: 0, failed_tasks: 0 },
-    watch_inline_stats: { total: 1, active: 1, running: 1, pending: 0, paused: 0, completed: 0, failed: 0 },
+    tasks: [{ id: 9, status: 'running', source_link: 'https://t.me/ordinary_transfer' }],
+    task_stats: { running_tasks: 1, pending_tasks: 0, paused_tasks: 0, failed_items: 0, total_tasks: 1, completed_tasks: 0, failed_tasks: 0 },
+    watch_inline_stats: { total: 7, active: 7, running: 1, pending: 5, paused: 1, completed: 0, failed: 0 },
     watch_inline_active_tasks: [{
       id: 42,
       title: '',
@@ -67,7 +67,12 @@ it('shows active watch_inline fallback progress and speed on OverviewPage', () =
       active_progress_total: 100 * 1024 * 1024,
       active_progress_percent: 50,
       active_speed_bps: 2960 * 1024,
-    }],
+    }, ...Array.from({ length: 5 }, (_, i) => ({
+      id: 41 - i,
+      status: 'pending',
+      execution_mode: 'watch_inline',
+      display_file_name: `queued-${i}.mp4`,
+    }))],
   });
   const navigate = vi.fn();
   render(
@@ -77,12 +82,13 @@ it('shows active watch_inline fallback progress and speed on OverviewPage', () =
       </QueryClientProvider>
     </I18nProvider>,
   );
-  expect(screen.getByText(/1 监听回退/)).toBeInTheDocument();
+  expect(screen.getByText('https://t.me/ordinary_transfer')).toBeInTheDocument();
+  expect(screen.getByText(/6 监听回退/)).toBeInTheDocument();
   expect(screen.getByText('clip.mp4')).toBeInTheDocument();
-  expect(screen.getByText('监听回退')).toBeInTheDocument();
+  expect(screen.getAllByText('监听回退')).toHaveLength(5);
   expect(screen.getByText(/上传中/)).toBeInTheDocument();
   expect(screen.getByText(/50%/)).toBeInTheDocument();
   expect(screen.getByText(/2\.89 MB\/s/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: '查看监听' }));
+  fireEvent.click(screen.getAllByRole('button', { name: '查看监听' })[0]);
   expect(navigate).toHaveBeenCalledWith('watches');
 });

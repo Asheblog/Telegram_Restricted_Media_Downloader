@@ -5,7 +5,10 @@ from http import HTTPStatus
 from urllib.parse import parse_qs
 
 from module.adapters.webui.contracts import WebUiApiError
-from module.adapters.webui.view_model import WebUiViewModel
+from module.adapters.webui.view_model import WATCH_INLINE_STATUS_FILTERS, WebUiViewModel
+
+
+WATCH_INLINE_LIMIT_MAX = 200
 
 
 def handle_get(handler, server, parsed) -> bool:
@@ -13,10 +16,38 @@ def handle_get(handler, server, parsed) -> bool:
         query = parse_qs(parsed.query)
         execution_mode = str((query.get('execution_mode') or [''])[0]).strip()
         if execution_mode == 'watch_inline':
-            limit = handler._query_int(query, 'limit', 100)
+            raw_limit = (query.get('limit') or ['100'])[0]
+            try:
+                limit = int(raw_limit)
+            except (TypeError, ValueError):
+                limit = 0
+            if not 1 <= limit <= WATCH_INLINE_LIMIT_MAX:
+                handler._send_error(
+                    'invalid_limit',
+                    f'limit must be between 1 and {WATCH_INLINE_LIMIT_MAX}.',
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return True
             active_only = str((query.get('active_only') or [''])[0]).lower() in ('1', 'true', 'yes')
+            status = str((query.get('status') or [''])[0]).strip() or None
+            if status is not None and status not in WATCH_INLINE_STATUS_FILTERS:
+                handler._send_error(
+                    'invalid_status',
+                    'Invalid status filter.',
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return True
+            if active_only and status is not None:
+                handler._send_error(
+                    'invalid_filter',
+                    'active_only and status cannot be combined.',
+                    HTTPStatus.BAD_REQUEST,
+                )
+                return True
             handler._send_json(
-                server.view_model.watch_inline_tasks(limit=limit, active_only=active_only)
+                server.view_model.watch_inline_tasks(
+                    limit=limit, active_only=active_only, status=status
+                )
             )
             return True
         settings = server.get_settings()

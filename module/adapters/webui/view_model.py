@@ -42,6 +42,13 @@ WATCH_DOWNLOAD_FAILED_STATUSES = {
     TransferStatus.FAILURE,
 }
 
+WATCH_INLINE_STATUS_FILTERS: dict[str, tuple[str, ...]] = {
+    'running': (TransferStatus.RUNNING, TransferStatus.PENDING),
+    'paused': (TransferStatus.PAUSING, TransferStatus.PAUSED),
+    'completed': (TransferStatus.SUCCESS, TransferStatus.SKIPPED),
+    'failed': (TransferStatus.FAILURE,),
+}
+
 
 class WebUiViewModel:
     """Builds the single public data contract consumed by all WebUI clients."""
@@ -114,25 +121,33 @@ class WebUiViewModel:
             'failed': failed,
         }
 
-    def watch_inline_tasks(self, limit: int = 100, *, active_only: bool = False) -> dict[str, Any]:
+    def watch_inline_tasks(
+        self,
+        limit: int = 100,
+        *,
+        active_only: bool = False,
+        status: Optional[str] = None,
+    ) -> dict[str, Any]:
         from module.persistence.transfer_store import ExecutionMode
 
-        if active_only:
-            tasks = self.store.list_tasks(
-                limit=limit,
-                execution_mode=ExecutionMode.WATCH_INLINE,
-                statuses=(
-                    TransferStatus.PENDING,
-                    TransferStatus.RUNNING,
-                    TransferStatus.PAUSING,
-                    TransferStatus.PAUSED,
-                ),
-            )
+        if active_only and status:
+            raise ValueError('active_only and status are mutually exclusive')
+        if status is not None:
+            if status not in WATCH_INLINE_STATUS_FILTERS:
+                raise ValueError(f'unknown status filter: {status}')
+            selected_statuses = WATCH_INLINE_STATUS_FILTERS[status]
+        elif active_only:
+            selected_statuses = WATCH_INLINE_STATUS_FILTERS['running']
         else:
-            tasks = self.store.list_tasks(
-                limit=limit,
-                execution_mode=ExecutionMode.WATCH_INLINE,
-            )
+            selected_statuses = None
+        tasks = self.store.list_tasks(
+            limit=limit,
+            execution_mode=ExecutionMode.WATCH_INLINE,
+            statuses=selected_statuses,
+            priority_statuses=(
+                WATCH_INLINE_STATUS_FILTERS['running'] if selected_statuses is None else None
+            ),
+        )
         return {
             'tasks': self._build_task_models(tasks),
             'counts': self.watch_inline_stats(),
@@ -236,13 +251,17 @@ class WebUiViewModel:
         return 'active'
 
     def attach_download_counts_to_watches(self, watches: list[dict[str, Any]]) -> None:
-        """为 list_watches 结果附加 download_queue_count / download_completed_count。"""
+        """为 list_watches 结果附加 download_queue_count / download_completed_count / download_failed_count。"""
         from module.transfer.watch_inline import source_link_belongs_to_watch
 
         if not watches:
             return
         counts_by_watch: dict[str, dict[str, int]] = {
-            str(watch.get('id')): {'download_queue_count': 0, 'download_completed_count': 0}
+            str(watch.get('id')): {
+                'download_queue_count': 0,
+                'download_completed_count': 0,
+                'download_failed_count': 0,
+            }
             for watch in watches
             if watch.get('id')
         }
@@ -263,6 +282,8 @@ class WebUiViewModel:
                 counts_by_watch[watch_id]['download_queue_count'] += count
             elif bucket == 'completed':
                 counts_by_watch[watch_id]['download_completed_count'] += count
+            elif bucket == 'failed':
+                counts_by_watch[watch_id]['download_failed_count'] += count
         for task in self.store.list_watch_inline_tasks_without_watch_id(limit=5000):
             source_link = str(task.get('source_link') or '')
             matched_watch_id = None
@@ -278,14 +299,18 @@ class WebUiViewModel:
                 counts_by_watch[matched_watch_id]['download_queue_count'] += 1
             elif bucket == 'completed':
                 counts_by_watch[matched_watch_id]['download_completed_count'] += 1
+            elif bucket == 'failed':
+                counts_by_watch[matched_watch_id]['download_failed_count'] += 1
         for watch in watches:
             summary = counts_by_watch.get(str(watch.get('id') or ''))
             if summary:
                 watch['download_queue_count'] = summary['download_queue_count']
                 watch['download_completed_count'] = summary['download_completed_count']
+                watch['download_failed_count'] = summary['download_failed_count']
             else:
                 watch['download_queue_count'] = 0
                 watch['download_completed_count'] = 0
+                watch['download_failed_count'] = 0
 
     def task_detail(
             self,
@@ -397,6 +422,7 @@ class WebUiViewModel:
             active.get('active_file_name') or preferred_file_name or ''
         ).strip()
         watch_inline = is_watch_inline_task(task)
+        supports_task_control = not watch_inline
         can_delete = (
             status in TASK_TERMINAL_STATUSES
             or status == TransferStatus.PAUSED
@@ -439,8 +465,8 @@ class WebUiViewModel:
             'updated_at': task.get('updated_at'),
             'started_at': task.get('started_at'),
             'finished_at': task.get('finished_at'),
-            'can_pause': status in TASK_ACTIVE_STATUSES,
-            'can_resume': status in (TransferStatus.PAUSED, TransferStatus.PAUSING),
+            'can_pause': supports_task_control and status in TASK_ACTIVE_STATUSES,
+            'can_resume': supports_task_control and status in (TransferStatus.PAUSED, TransferStatus.PAUSING),
             'can_retry': can_retry,
             'can_delete': can_delete,
             **active,

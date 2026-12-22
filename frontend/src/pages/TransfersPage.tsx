@@ -33,7 +33,7 @@ import {
   useToast,
 } from '../components/ui';
 import { formatTime, formatBytes } from '../lib/format';
-import { describeItemProgress, describeTaskProgress } from '../lib/taskProgress';
+import { countRunningOrQueuedWatchTasks, describeItemProgress, describeTaskProgress } from '../lib/taskProgress';
 import { useI18n, useMessage } from '../contexts/I18nContext';
 
 type TransferSubTab = 'tasks' | 'watch-fallback' | 'channel-download' | 'upload' | 'operations';
@@ -183,9 +183,10 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   });
 
   const watchInlineQuery = useQuery({
-    queryKey: ['tasks', 'watch-inline'],
-    queryFn: () =>
-      api.get<WatchInlineTasksResponse>('/api/tasks?execution_mode=watch_inline&limit=100'),
+    queryKey: ['tasks', 'watch-inline', statusFilter],
+    queryFn: () => api.get<WatchInlineTasksResponse>(
+      '/api/tasks?execution_mode=watch_inline&limit=100' + (statusFilter === 'all' ? '' : `&status=${statusFilter}`),
+    ),
     enabled: tab === 'watch-fallback',
     refetchInterval: 5000,
   });
@@ -301,19 +302,13 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   }, [tasks, statusFilter, search]);
 
   const filteredWatchFallbackTasks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return watchFallbackTasks;
     return watchFallbackTasks.filter((t) => {
-      if (statusFilter === 'running' && t.status !== 'running' && t.status !== 'pending') return false;
-      if (statusFilter === 'paused' && t.status !== 'paused' && t.status !== 'pausing') return false;
-      if (statusFilter === 'failed' && t.status !== 'failure') return false;
-      if (statusFilter === 'completed' && t.status !== 'success' && t.status !== 'skipped') return false;
-      if (search.trim()) {
-        const q = search.trim().toLowerCase();
-        const hay = `${t.id} ${t.source_link} ${t.target_link} ${t.display_file_name} ${t.target_profile} ${t.watch_id || ''}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+      const hay = `${t.id} ${t.source_link} ${t.target_link} ${t.display_file_name} ${t.target_profile} ${t.watch_id || ''}`.toLowerCase();
+      return hay.includes(q);
     });
-  }, [watchFallbackTasks, statusFilter, search]);
+  }, [watchFallbackTasks, search]);
 
   function handleSubmitCreate() {
     const errors = validateMessageRange(startId, endId, t);
@@ -629,7 +624,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
               {(
                 [
                   ['all', fmt('transfersFilterAll', { count: watchFallbackCounts?.total ?? watchFallbackTasks.length })],
-                  ['running', fmt('transfersFilterRunning', { count: watchFallbackCounts?.active ?? 0 })],
+                  ['running', fmt('transfersFilterRunning', { count: watchFallbackCounts ? countRunningOrQueuedWatchTasks(watchFallbackCounts) : 0 })],
                   ['paused', fmt('transfersFilterPaused', { count: watchFallbackCounts?.paused ?? 0 })],
                   ['failed', fmt('transfersFilterFailed', { count: watchFallbackCounts?.failed ?? 0 })],
                   ['completed', fmt('transfersFilterCompleted', { count: watchFallbackCounts?.completed ?? 0 })],
@@ -671,7 +666,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                 <Button size="sm" variant="secondary" onClick={() => void watchInlineQuery.refetch()}>{t('retry')}</Button>
               </div>
             ) : filteredWatchFallbackTasks.length === 0 ? (
-              watchFallbackTasks.length === 0 ? (
+              watchFallbackCounts?.total === 0 ? (
                 <EmptyState
                   title={t('emptyWatchFallbackTitle')}
                   description={t('emptyWatchFallbackDesc')}

@@ -116,6 +116,34 @@ describe('taskProgress helpers', () => {
     expect(multi.summaryText).toContain('1.00 KB/s');
   });
 
+  it('does not display a previous phase speed when the active upload speed is zero', () => {
+    const info = describeTaskProgress(makeTask({
+      active_phase: 'uploading',
+      active_progress_current: 0,
+      active_progress_total: 1024,
+      active_speed_bps: 0,
+      download_speed_bps: 1024,
+    }), 'zh');
+
+    expect(info.speedBps).toBe(0);
+    expect(info.summaryText).toBe('上传中 · 0% · 0 B / 1.00 KB');
+  });
+
+  it('does not show progress or stale speed for a queued retry', () => {
+    const info = describeItemProgress({
+      id: 10,
+      task_id: 1,
+      status: 'pending',
+      phase: 'pending',
+      file_size: 1000,
+      download_total: 1000,
+      download_speed_bps: 1024,
+    }, 'zh');
+
+    expect(info.hasByteProgress).toBe(false);
+    expect(info.summaryText).toBe('排队中');
+  });
+
   it('describes running transfer item byte progress for task details', () => {
     const item: TaskItemModel = {
       id: 10,

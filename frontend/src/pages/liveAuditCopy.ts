@@ -41,6 +41,7 @@ const watchMessages = {
     zh: '回退队列 {active} · 完成 {complete}',
     en: 'Fallback {active} · Done {complete}',
   },
+  fallbackFailed: { zh: '回退失败 {failed}', en: 'Fallback failures {failed}' },
   retryTaskSubmitted: { zh: '已提交任务 #{id} 重试', en: 'Retry submitted for task #{id}' },
   today: { zh: '今日', en: 'Today' },
   allTime: { zh: '共', en: 'Total' },

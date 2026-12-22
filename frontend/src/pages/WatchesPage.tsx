@@ -436,7 +436,12 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     };
     const fallbackQueueCount = Number(rawWatch.download_queue_count ?? 0);
     const fallbackCompletedCount = Number(rawWatch.download_completed_count ?? 0);
-    const hasFallback = fallbackQueueCount > 0 || fallbackCompletedCount > 0;
+    const fallbackFailedCount = Number(rawWatch.download_failed_count ?? 0);
+    const fallbackSummary = [
+      fallbackQueueCount > 0 || fallbackCompletedCount > 0
+        ? watchCopy(lang, 'fallbackStats', { active: fallbackQueueCount, complete: fallbackCompletedCount }) : '',
+      fallbackFailedCount > 0 ? watchCopy(lang, 'fallbackFailed', { failed: fallbackFailedCount }) : '',
+    ].filter(Boolean).join(' · ');
     return (
       <>
         <div className="flex flex-wrap items-center gap-0.5">
@@ -447,7 +452,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
           {renderScopeButton(false, labels.totalLabel)}
         </div>
         <div className="text-[11px] text-muted">{detail}</div>
-        {hasFallback && (
+        {fallbackSummary && (
           <button
             type="button"
             aria-pressed={selected && showDownloadInspector}
@@ -458,10 +463,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
             }}
             className="mt-0.5 inline-flex items-center gap-1 rounded-[5px] border border-line-subtle bg-surface px-1.5 py-0.5 text-[11px] font-medium text-accent hover:bg-hover cursor-pointer transition-colors"
           >
-            {watchCopy(lang, 'fallbackStats', {
-              active: fallbackQueueCount,
-              complete: fallbackCompletedCount,
-            })}
+            {fallbackSummary}
           </button>
         )}
       </>
