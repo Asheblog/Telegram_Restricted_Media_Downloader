@@ -123,16 +123,31 @@ describe('SystemLogsPage', () => {
       const level = url.searchParams.get('level');
       const category = url.searchParams.get('category') ?? 'all';
       const today = url.searchParams.get('today') ?? '0';
-      if (level === 'ERROR') {
+      if (level === 'error') {
         return jsonResponse({
           logs: [
             makeLog(500 + offset, {
-              level: 'ERROR',
+              level: 'error',
               category: 'archive',
               message: `error-${category}-${today}-${offset}`,
             }),
           ],
           total: 205,
+          limit: 100,
+          offset,
+          retention_days: 30,
+        });
+      }
+      if (level === 'warning') {
+        return jsonResponse({
+          logs: [
+            makeLog(400 + offset, {
+              level: 'warning',
+              category: 'archive',
+              message: `warn-${category}-${today}-${offset}`,
+            }),
+          ],
+          total: 50,
           limit: 100,
           offset,
           retention_days: 30,
@@ -157,9 +172,14 @@ describe('SystemLogsPage', () => {
     await screen.findAllByText('initial-100');
     expect(listCalls.at(-1)?.searchParams.get('offset')).toBe('100');
 
+    fireEvent.click(screen.getByRole('button', { name: 'WARN' }));
+    await screen.findAllByText('warn-all-0-0');
+    expect(listCalls.at(-1)?.searchParams.get('level')).toBe('warning');
+    expect(listCalls.at(-1)?.searchParams.get('offset')).toBe('0');
+
     fireEvent.click(screen.getByRole('button', { name: 'ERROR' }));
     await screen.findAllByText('error-all-0-0');
-    expect(listCalls.at(-1)?.searchParams.get('level')).toBe('ERROR');
+    expect(listCalls.at(-1)?.searchParams.get('level')).toBe('error');
     expect(listCalls.at(-1)?.searchParams.get('offset')).toBe('0');
 
     fireEvent.click(screen.getByRole('button', { name: '下一页' }));
@@ -226,18 +246,18 @@ describe('SystemLogsPage', () => {
     expect(new URL(listCalls[0]).searchParams.get('tz_offset')).toBe('-480');
 
     fireEvent.click(screen.getByRole('button', { name: 'ERROR' }));
-    await screen.findAllByText('list-ERROR-all-0-0');
+    await screen.findAllByText('list-error-all-0-0');
     fireEvent.change(screen.getByRole('combobox'), { target: { value: 'archive' } });
-    await screen.findAllByText('list-ERROR-archive-0-0');
+    await screen.findAllByText('list-error-archive-0-0');
     const todaySwitch = screen
       .getByText('仅今天')
       .closest('label')!
       .querySelector<HTMLElement>('[role="switch"]')!;
     fireEvent.click(todaySwitch);
-    await screen.findAllByText('list-ERROR-archive-1-0');
+    await screen.findAllByText('list-error-archive-1-0');
 
     const listUrl = listCalls.at(-1)!;
-    expect(listUrl.searchParams.get('level')).toBe('ERROR');
+    expect(listUrl.searchParams.get('level')).toBe('error');
     expect(listUrl.searchParams.get('category')).toBe('archive');
     expect(listUrl.searchParams.get('today')).toBe('1');
     expect(listUrl.searchParams.get('tz_offset')).toBe('-480');
@@ -249,7 +269,7 @@ describe('SystemLogsPage', () => {
 
     await waitFor(() => expect(exportUrl).not.toBeNull());
     const params = exportUrl!.searchParams;
-    expect(params.get('level')).toBe('ERROR');
+    expect(params.get('level')).toBe('error');
     expect(params.get('category')).toBe('archive');
     expect(params.get('today')).toBe('1');
     expect(params.get('tz_offset')).toBe('-480');

@@ -167,7 +167,7 @@ export function AppShell({
 
           {!collapsed && (
             <div className="px-2 pt-2 pb-1.5 text-[11px] font-medium text-muted tracking-wide">
-              工作区
+              {t('workspaceGroup')}
             </div>
           )}
 
@@ -296,7 +296,7 @@ export function AppShell({
             type="button"
             onClick={toggleTheme}
             className="w-8 h-8 rounded-[8px] bg-subtle flex items-center justify-center text-secondary cursor-pointer"
-            aria-label="切换主题"
+            aria-label={t('toggleTheme')}
           >
             {theme === 'dark' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
           </button>
@@ -311,10 +311,10 @@ export function AppShell({
         <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[62px] bg-sidebar border-t border-line grid grid-cols-4 px-2 pt-1 pb-1.5">
           {(
             [
-              { key: 'overview', label: '概览', view: 'overview' as ViewKey, icon: LayoutDashboard },
-              { key: 'transfers', label: '转存', view: 'transfers' as ViewKey, icon: ArrowLeftRight },
-              { key: 'watches', label: '监听', view: 'watches' as ViewKey, icon: Eye },
-              { key: 'more', label: '更多', view: 'media' as ViewKey, icon: MoreHorizontal },
+              { key: 'overview', label: t('mobOverview'), view: 'overview' as ViewKey, icon: LayoutDashboard },
+              { key: 'transfers', label: t('mobTransfers'), view: 'transfers' as ViewKey, icon: ArrowLeftRight },
+              { key: 'watches', label: t('mobWatches'), view: 'watches' as ViewKey, icon: Eye },
+              { key: 'more', label: t('mobMore'), view: 'media' as ViewKey, icon: MoreHorizontal },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -353,7 +353,7 @@ export function AppShell({
               onClick={() => setMoreOpen(false)}
             />
             <div className="relative z-10 w-full bg-surface rounded-t-2xl border-t border-line p-4 pb-7 space-y-2 shadow-2xl">
-              <div className="text-[13px] font-semibold text-secondary pb-1">全部工作区</div>
+              <div className="text-[13px] font-semibold text-secondary pb-1">{t('allWorkspaces')}</div>
               {(
                 [
                   { key: 'media-archive', view: 'media' as ViewKey, label: t('navMedia'), icon: FolderArchive },
@@ -396,7 +396,7 @@ export function AppShell({
                   className="flex-1 h-9 rounded-[8px] bg-subtle text-secondary text-[13px] flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Radio className="w-4 h-4" />
-                  {lang === 'zh' ? '切换 English' : '切换中文'}
+                  {lang === 'zh' ? t('switchToEnglish') : t('switchToChinese')}
                 </button>
                 <button
                   type="button"

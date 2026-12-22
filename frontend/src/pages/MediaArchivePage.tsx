@@ -16,6 +16,7 @@ import {
   useToast,
 } from '../components/ui';
 import { formatBytes, formatTime, compactSourceLink } from '../lib/format';
+import { useI18n } from '../contexts/I18nContext';
 import {
   ARCHIVE_ACTION_LABELS,
   ARCHIVE_BUCKETS,
@@ -92,6 +93,7 @@ function PageBar({
 export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaTab }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t } = useI18n();
   const [tab, setTab] = useState<MediaTab>(initialTab);
 
   useEffect(() => {
@@ -403,9 +405,9 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold leading-7 text-primary">媒体与归档</h1>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navMedia')}</h1>
           <p className="text-[12px] text-secondary mt-0.5">
-            本地媒体扫描清理、失败项重试、下载记录与 PikPak 作者归档整理
+            {t('mediaSubtitle')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -419,7 +421,7 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
             }}
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            扫描可清理文件
+            {t('scanCleanable')}
           </Button>
           <Button
             variant="danger"
@@ -427,7 +429,7 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
             onClick={handleCleanupSelected}
           >
             <Trash2 className="w-3.5 h-3.5" />
-            清理选中 ({selectedCleanupCount})
+            {t('cleanupSelected')} ({selectedCleanupCount})
           </Button>
           <Button
             variant="primary"
@@ -435,7 +437,7 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
             onClick={handleRetrySelected}
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            重试选中失败项 ({selectedRetryingIds.length})
+            {t('retryFailed')} ({selectedRetryingIds.length})
           </Button>
         </div>
       </div>
@@ -447,9 +449,9 @@ export function MediaArchivePage({ initialTab = 'media' }: { initialTab?: MediaT
           if (next === 'records') setRecOffset(0);
         }}
         items={[
-          { key: 'media', label: '媒体管理与失败重试', badge: mediaQuery.data?.total_count },
-          { key: 'records', label: '下载记录' },
-          { key: 'archive', label: 'PikPak 归档整理' },
+          { key: 'media', label: t('tabMediaManage'), badge: mediaQuery.data?.total_count },
+          { key: 'records', label: t('tabDownloadRecords') },
+          { key: 'archive', label: t('tabPikpakArchive') },
         ]}
       />
 

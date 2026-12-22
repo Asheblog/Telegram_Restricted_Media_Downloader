@@ -79,7 +79,7 @@ export function App() {
     (settingsQuery.data?.version ? String(settingsQuery.data.version) : '') ||
     (settingsQuery.data?.schema?.app_version ? String(settingsQuery.data.schema.app_version) : '') ||
     sseVersion ||
-    '0.2.274';
+    '0.2.275';
 
   const settingsData = (settingsQuery.data?.settings ?? {}) as Record<string, unknown>;
   const activeRemote =

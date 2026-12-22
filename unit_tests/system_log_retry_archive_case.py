@@ -407,6 +407,27 @@ class SystemLogRetryArchiveCase(unittest.TestCase):
             finally:
                 server.stop()
 
+    def test_list_system_logs_level_filter_is_case_insensitive_and_aliases_warn(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            store = TransferStore(directory=directory)
+            try:
+                store.add_system_log('watch', 'run', 'info msg', level='info')
+                store.add_system_log('watch', 'run', 'warn msg', level='warning')
+                store.add_system_log('watch', 'run', 'error msg', level='error')
+                for query_level, expected_msg in (
+                    ('INFO', 'info msg'),
+                    ('info', 'info msg'),
+                    ('WARN', 'warn msg'),
+                    ('warning', 'warn msg'),
+                    ('ERROR', 'error msg'),
+                    ('error', 'error msg'),
+                ):
+                    logs, total = store.list_system_logs(limit=10, level=query_level)
+                    self.assertEqual(1, total, query_level)
+                    self.assertEqual([expected_msg], [row['message'] for row in logs], query_level)
+            finally:
+                store.close()
+
 
 if __name__ == '__main__':
     unittest.main()

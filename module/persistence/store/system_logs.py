@@ -1,6 +1,19 @@
 # coding=UTF-8
 from typing import Optional, Dict, Any
 
+
+def normalize_system_log_level_filter(level: Optional[str]) -> Optional[str]:
+    """Normalize case-insensitive log level query values (e.g. INFO/WARN -> info/warning)."""
+    value = str(level or "").strip().lower()
+    if not value:
+        return None
+    if value == "warn":
+        return "warning"
+    if value == "err":
+        return "error"
+    return value
+
+
 class SystemLogsMixin:
     def add_system_log(
             self,
@@ -61,8 +74,12 @@ class SystemLogsMixin:
             where_parts.append('category = ?')
             params.append(category)
         if level:
-            where_parts.append('level = ?')
-            params.append(level)
+            normalized_level = normalize_system_log_level_filter(level)
+            if normalized_level == "warning":
+                where_parts.append("LOWER(level) IN ('warning', 'warn')")
+            elif normalized_level:
+                where_parts.append('LOWER(level) = ?')
+                params.append(normalized_level)
         if trace_id:
             where_parts.append('trace_id = ?')
             params.append(trace_id)

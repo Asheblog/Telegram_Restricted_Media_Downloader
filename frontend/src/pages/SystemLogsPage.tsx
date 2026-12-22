@@ -21,6 +21,7 @@ import {
   useToast,
 } from '../components/ui';
 import { formatTime, safeJsonPretty } from '../lib/format';
+import { useI18n } from '../contexts/I18nContext';
 
 const PAGE_SIZE = 100;
 
@@ -39,6 +40,7 @@ interface LogsPageResponse {
 export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t } = useI18n();
 
   const [level, setLevel] = useState<string>('');
   const [category, setCategory] = useState<string>('');
@@ -149,23 +151,23 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold leading-7 text-primary">系统日志</h1>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navLogs')}</h1>
           <p className="text-[12px] text-secondary mt-0.5">
-            结构化运行日志、失败归档行内重试与一键导出诊断包
+            {t('logsSubtitle')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" onClick={() => void handleCopyPage()}>
             <Copy className="w-3.5 h-3.5" />
-            复制本页
+            {t('logsCopyPage')}
           </Button>
           <Button variant="secondary" onClick={() => void handleDownloadLogs()}>
             <Download className="w-3.5 h-3.5" />
-            下载日志
+            {t('logsDownload')}
           </Button>
           <Button variant="primary" onClick={() => setDiagModalOpen(true)}>
             <FileArchive className="w-3.5 h-3.5" />
-            导出诊断包
+            {t('logsExportDiag')}
           </Button>
         </div>
       </div>
@@ -175,10 +177,10 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              ['', '全部'],
-              ['INFO', 'INFO'],
-              ['WARN', 'WARN'],
-              ['ERROR', 'ERROR'],
+              ['', t('filterAll')],
+              ['info', 'INFO'],
+              ['warning', 'WARN'],
+              ['error', 'ERROR'],
             ] as const
           ).map(([val, lbl]) => {
             const active = level === val;
@@ -192,7 +194,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
                 }}
                 className={
                   active
-                    ? val === 'ERROR'
+                    ? val === 'error'
                       ? 'px-2.5 py-1 rounded-full text-[12px] font-medium bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)] border border-[var(--color-status-danger-text)]/40 cursor-pointer'
                       : 'px-2.5 py-1 rounded-full text-[12px] font-medium bg-brand text-white cursor-pointer'
                     : 'px-2.5 py-1 rounded-full text-[12px] bg-subtle text-secondary hover:text-primary cursor-pointer'
@@ -209,10 +211,10 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
               setCategory(e.target.value);
               setOffset(0);
             }}
-            aria-label="日志类别"
+            aria-label={t('logsCategoryLabel')}
             className="h-[28px] px-2 rounded-[6px] bg-surface border border-line text-[12px] text-primary"
           >
-            <option value="">全部类别</option>
+            <option value="">{t('logsAllCategories')}</option>
             {categories.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -223,23 +225,23 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
 
         <div className="flex flex-wrap items-center gap-4 text-[12px] text-secondary">
           <label className="inline-flex items-center gap-2 cursor-pointer">
-            <span>仅今天</span>
+            <span>{t('logsTodayOnly')}</span>
             <Toggle
               checked={onlyToday}
               onChange={(next) => {
                 setOnlyToday(next);
                 setOffset(0);
               }}
-              label="仅今天"
+              label={t('logsTodayOnly')}
             />
           </label>
           <label className="inline-flex items-center gap-2 cursor-pointer">
-            <span>SSE 实时跟随</span>
+            <span>{t('logsSseFollow')}</span>
             <Toggle checked={autoFollow} onChange={setAutoFollow} />
           </label>
           <Button size="sm" variant="ghost" onClick={() => void logsQuery.refetch()}>
             <RefreshCw className="w-3 h-3 h-3.5 w-3.5" />
-            刷新
+            {t('refresh')}
           </Button>
         </div>
       </Card>

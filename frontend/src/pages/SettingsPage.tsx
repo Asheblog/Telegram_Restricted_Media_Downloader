@@ -31,6 +31,7 @@ import {
   isSecretConfigured,
   setSettingPath,
 } from '../lib/settingsPatch';
+import { useI18n } from '../contexts/I18nContext';
 
 type SettingsGroup = 'general' | 'concurrency' | 'pikpak' | 'filter' | 'security';
 
@@ -43,6 +44,7 @@ function getNested(obj: Record<string, unknown>, path: string, fallback: unknown
 export function SettingsPage() {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t } = useI18n();
   const importRef = useRef<HTMLInputElement | null>(null);
 
   const [group, setGroup] = useState<SettingsGroup>('general');
@@ -191,11 +193,11 @@ export function SettingsPage() {
   }
 
   const groups: { key: SettingsGroup; label: string }[] = [
-    { key: 'general', label: '常规与路径' },
-    { key: 'concurrency', label: '并发与深链取片' },
-    { key: 'pikpak', label: 'PikPak 多账号与归档' },
-    { key: 'filter', label: '消息过滤规则' },
-    { key: 'security', label: '安全凭证与导出' },
+    { key: 'general', label: t('groupGeneral') },
+    { key: 'concurrency', label: t('groupConcurrency') },
+    { key: 'pikpak', label: t('groupPikpak') },
+    { key: 'filter', label: t('groupFilter') },
+    { key: 'security', label: t('groupSecurity') },
   ];
 
   const accounts: PikPakAccountModel[] = accountsQuery.data?.accounts ?? [];
@@ -212,14 +214,14 @@ export function SettingsPage() {
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold leading-7 text-primary">系统设置</h1>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navSettings')}</h1>
           <p className="text-[12px] text-secondary mt-0.5">
-            分组管理路径、并发、PikPak 多账号与过滤策略
+            {t('settingsSubtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" onClick={handleReset} disabled={dirtyKeys.size === 0}>
-            重置修改
+            {t('resetChanges')}
           </Button>
           <Button
             variant="primary"
@@ -227,7 +229,7 @@ export function SettingsPage() {
             onClick={handleSave}
           >
             <Save className="w-3.5 h-3.5" />
-            {saveMutation.isPending ? '保存中…' : '保存设置'}
+            {saveMutation.isPending ? t('saving') : t('saveSettings')}
           </Button>
         </div>
       </div>

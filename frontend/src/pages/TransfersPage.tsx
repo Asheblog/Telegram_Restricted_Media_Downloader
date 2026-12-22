@@ -28,6 +28,7 @@ import {
   useToast,
 } from '../components/ui';
 import { formatTime, formatBytes } from '../lib/format';
+import { useI18n } from '../contexts/I18nContext';
 
 type TransferSubTab = 'tasks' | 'channel-download' | 'upload' | 'operations';
 
@@ -114,6 +115,7 @@ function validateMessageRange(startRaw: string, endRaw: string): RangeErrors {
 export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferSubTab }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t } = useI18n();
   const [tab, setTab] = useState<TransferSubTab>(initialTab);
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'paused' | 'failed' | 'completed'>('all');
   const [search, setSearch] = useState('');
@@ -285,19 +287,19 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold leading-7 text-primary">转存与下载</h1>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navTransfers')}</h1>
           <p className="text-[12px] text-secondary mt-0.5">
-            统一管理转存任务、频道下载、本地上传与操作历史
+            {t('transfersSubtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" onClick={() => void queryClient.invalidateQueries()}>
             <RefreshCw className="w-3.5 h-3.5" />
-            刷新
+            {t('refresh')}
           </Button>
           <Button variant="primary" onClick={() => setCreateOpen(true)}>
             <Plus className="w-4 h-4" />
-            新建转存任务
+            {t('newTransferTask')}
           </Button>
         </div>
       </div>
@@ -306,10 +308,10 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
         value={tab}
         onChange={setTab}
         items={[
-          { key: 'tasks', label: '转存任务', badge: tasks.length },
-          { key: 'channel-download', label: '频道下载' },
-          { key: 'upload', label: '本地上传' },
-          { key: 'operations', label: '操作历史' },
+          { key: 'tasks', label: t('tabTransferTasks'), badge: tasks.length },
+          { key: 'channel-download', label: t('tabChannelDownload') },
+          { key: 'upload', label: t('tabLocalUpload') },
+          { key: 'operations', label: t('tabOperationHistory') },
         ]}
       />
 

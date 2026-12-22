@@ -77,6 +77,10 @@ describe('AppShell sidebar collapse and footer layout', () => {
     expect(sidebar.getByRole('button', { name: '暗色' })).toBeInTheDocument();
     fireEvent.click(sidebar.getByRole('button', { name: '切换语言' }));
     expect(sidebar.getByRole('button', { name: 'Expand sidebar', expanded: false })).toBeInTheDocument();
+    expect(sidebar.getByRole('button', { name: 'Sign Out' })).toBeInTheDocument();
+    fireEvent.click(sidebar.getByRole('button', { name: 'Expand sidebar', expanded: false }));
+    expect(sidebar.getByText('WORKSPACE')).toBeInTheDocument();
+    expect(sidebar.getByRole('button', { name: 'Overview', current: 'page' })).toBeInTheDocument();
     fireEvent.click(sidebar.getByRole('button', { name: 'Sign Out' }));
     expect(logout).toHaveBeenCalledTimes(1);
   });
