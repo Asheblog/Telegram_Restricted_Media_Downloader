@@ -5555,10 +5555,19 @@ class TransferStoreWebUiCase(unittest.TestCase):
 
     def test_live_watch_today_count_respects_client_timezone_offset(self):
         fixed_now = datetime.datetime(2026, 7, 10, 2, 0, 0, tzinfo=datetime.UTC)
-        with patch("module.persistence.transfer_store.datetime.datetime") as dt_mock:
-            dt_mock.now.return_value = fixed_now
-            dt_mock.UTC = datetime.UTC
-            dt_mock.timedelta = datetime.timedelta
+
+        class FixedDatetime(datetime.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed_now.astimezone(tz) if tz else fixed_now.replace(tzinfo=None)
+
+        # Only freeze the store clock; HTTP response Date headers use the real clock.
+        with patch(
+            "module.persistence.store.connection.datetime",
+            SimpleNamespace(
+                datetime=FixedDatetime, UTC=datetime.UTC, timedelta=datetime.timedelta
+            ),
+        ):
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
                 store = TransferStore(directory=directory)
                 watch_id = "forward:https://t.me/source -> https://t.me/target"
@@ -5605,43 +5614,72 @@ class TransferStoreWebUiCase(unittest.TestCase):
                 server_watch = manager.list_watches(tz_offset_minutes=-480)[0]
                 self.assertEqual(1, server_watch["today_count"])
 
-                # Earlier event on the previous UTC/local day must appear only in all-time queries.
-                store.add_live_watch_event(
-                    watch_id=watch_id,
-                    source_chat_id="source",
-                    source_message_id=8,
-                    target_chat_id="target",
-                    target_link="https://t.me/target",
-                    status=TransferStatus.SKIPPED,
-                    message="previous day event",
+                # CST day boundaries are [Jul 10 00:00, Jul 11 00:00) = UTC [Jul 9 16:00, Jul 10 16:00).
+                boundary_events = (
+                    (7, "2026-07-09T16:00:00+00:00", TransferStatus.SUCCESS, "start of today"),
+                    (8, "2026-07-09T15:59:59+00:00", TransferStatus.SKIPPED, "previous day event"),
+                    (10, "2026-07-10T16:00:00+00:00", TransferStatus.FAILURE, "next day event"),
                 )
-                with store.connect() as conn:
-                    conn.execute(
-                        "UPDATE live_watch_events SET created_at = ? WHERE watch_id = ? AND source_message_id = 8",
-                        ("2026-07-09T15:59:59+00:00", watch_id),
+                for message_id, created_at, status, message in boundary_events:
+                    store.add_live_watch_event(
+                        watch_id=watch_id,
+                        source_chat_id="source",
+                        source_message_id=message_id,
+                        target_chat_id="target",
+                        target_link="https://t.me/target",
+                        status=status,
+                        message=message,
+                    )
+                    with store.connect() as conn:
+                        conn.execute(
+                            "UPDATE live_watch_events SET created_at = ? WHERE watch_id = ? AND source_message_id = ?",
+                            (created_at, watch_id, message_id),
+                        )
+
+                server = WebUiServer(
+                    store=store,
+                    operations=SimpleNamespace(
+                        list_watch_events=lambda *args, **kwargs: manager.list_watch_events(
+                            *args, **kwargs
+                        )
+                    ),
+                    username="admin",
+                    password="pass",
+                )
+                server.start(open_browser=False)
+                headers = self._authenticated_headers(server)
+                try:
+                    conn = connect_webui(server)
+                    events_path = f"/api/watches/{quote(watch_id, safe='')}/events?limit=10&offset=0"
+
+                    conn.request("GET", f"{events_path}&today=1&tz_offset=-480", headers=headers)
+                    response = conn.getresponse()
+                    today_body = json.loads(response.read().decode("utf-8"))
+                    self.assertEqual(200, response.status)
+                    self.assertTrue(today_body["today_only"])
+                    self.assertEqual(2, today_body["total"])
+                    self.assertEqual([7, 9], [event["source_message_id"] for event in today_body["events"]])
+                    self.assertEqual(
+                        {"all": 2, "success": 2, "skipped": 0, "failure": 0},
+                        today_body["status_counts"],
                     )
 
-                today_result = manager.list_watch_events(
-                    watch_id, limit=10, offset=0, today_only=True, tz_offset_minutes=-480
-                )
-                self.assertTrue(today_result["today_only"])
-                self.assertEqual(1, today_result["total"])
-                self.assertEqual(1, len(today_result["events"]))
-                self.assertEqual(9, today_result["events"][0]["source_message_id"])
-                self.assertEqual(
-                    {"all": 1, "success": 1, "skipped": 0, "failure": 0},
-                    today_result["status_counts"],
-                )
-
-                all_result = manager.list_watch_events(
-                    watch_id, limit=10, offset=0, today_only=False, tz_offset_minutes=-480
-                )
-                self.assertFalse(all_result["today_only"])
-                self.assertEqual(2, all_result["total"])
-                self.assertEqual(
-                    {"all": 2, "success": 1, "skipped": 1, "failure": 0},
-                    all_result["status_counts"],
-                )
+                    conn.request("GET", f"{events_path}&tz_offset=-480", headers=headers)
+                    response = conn.getresponse()
+                    all_body = json.loads(response.read().decode("utf-8"))
+                    self.assertEqual(200, response.status)
+                    self.assertFalse(all_body["today_only"])
+                    self.assertEqual(4, all_body["total"])
+                    self.assertEqual(
+                        [10, 8, 7, 9],
+                        [event["source_message_id"] for event in all_body["events"]],
+                    )
+                    self.assertEqual(
+                        {"all": 4, "success": 2, "skipped": 1, "failure": 1},
+                        all_body["status_counts"],
+                    )
+                finally:
+                    server.stop()
 
     def test_webui_task_model_exposes_active_transfer_progress_and_speed(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:

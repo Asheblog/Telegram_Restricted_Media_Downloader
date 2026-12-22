@@ -45,6 +45,7 @@ function mountWatches() {
 }
 
 function mockWatchesApi({
+  watches = [WATCH, DOWNLOAD_WATCH],
   loadEvents = (url: URL) => makeEventsResponse(
     Number(url.searchParams.get('limit')),
     Number(url.searchParams.get('offset')),
@@ -52,13 +53,14 @@ function mockWatchesApi({
   ),
   getDownloadCount = () => 10,
 }: {
+  watches?: (typeof WATCH | typeof DOWNLOAD_WATCH)[];
   loadEvents?: (url: URL) => WatchEventsResponse | Promise<WatchEventsResponse>;
   getDownloadCount?: () => number;
 } = {}) {
   const eventCalls: URL[] = [];
   vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
     const url = new URL(path, 'http://localhost');
-    if (url.pathname === '/api/watches') return { watches: [WATCH, DOWNLOAD_WATCH] } as never;
+    if (url.pathname === '/api/watches') return { watches } as never;
     if (url.pathname === '/api/settings') return { settings: {}, schema: {} } as never;
     if (url.pathname.endsWith('/events')) {
       eventCalls.push(url);
@@ -91,6 +93,22 @@ afterEach(() => {
 });
 
 describe('WatchesPage event stream pagination', () => {
+  it('opens a different watch in all-time scope after browsing today on the first watch', async () => {
+    const otherWatch = { ...WATCH, id: 'watch-other', source_link: 'https://t.me/example_watch_other', today_count: 1 };
+    const eventCalls = mockWatchesApi({ watches: [WATCH, otherWatch] });
+    mountWatches();
+    const table = await screen.findByRole('table');
+    fireEvent.click(within(table).getByRole('button', { name: '今日 3' }));
+    expect(await screen.findByText('转发成功 #1')).toBeInTheDocument();
+    expect(eventCalls.at(-1)?.searchParams.get('today')).toBe('1');
+
+    fireEvent.click(within(table).getByRole('button', { name: 't.me/example_watch_other' }));
+    expect(await screen.findByText('转发成功 #1')).toBeInTheDocument();
+    expect(eventCalls.at(-1)?.pathname).toBe('/api/watches/watch-other/events');
+    expect(eventCalls.at(-1)?.searchParams.get('today')).toBeNull();
+    expect(screen.getByRole('button', { name: '全部时间' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('renders the requested page and resets the first request on filter, page-size and watch changes', async () => {
     const eventCalls = mockWatchesApi();
     mountWatches();

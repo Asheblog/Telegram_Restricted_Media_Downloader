@@ -352,6 +352,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   function selectWatch(id: string | null) {
     if (id === selectedWatchId) return;
     setSelectedWatchId(id);
+    setEventTodayOnly(false);
     setEventOffset(0);
     setLocalOffset(0);
   }
@@ -373,47 +374,36 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
 
   function renderForwardStats(w: WatchModel, rawWatch: WatchModel, selected: boolean, detail: string) {
     const labels = watchForwardStatLabels(rawWatch, lang);
-    const streamVisible = tab === 'active' || tab === 'forward';
-    const todayActive = selected && streamVisible && eventTodayOnly;
-    const allActive = selected && streamVisible && !eventTodayOnly;
+    const streamSelected = selected && (tab === 'active' || tab === 'forward');
+    const renderScopeButton = (todayOnly: boolean, label: string) => {
+      const active = streamSelected && eventTodayOnly === todayOnly;
+      return (
+        <button
+          type="button"
+          aria-pressed={active}
+          title={watchCopy(lang, todayOnly ? 'viewTodayEvents' : 'viewAllEvents')}
+          onClick={(e) => {
+            e.stopPropagation();
+            selectWatchEventScope(w.id, todayOnly);
+          }}
+          className={`min-h-[44px] min-w-[44px] md:min-h-[24px] md:min-w-[24px] px-1.5 rounded-[5px] border font-medium cursor-pointer transition-colors ${
+            active
+              ? 'bg-surface text-accent border-[var(--color-text-accent)]/35'
+              : 'border-transparent text-secondary hover:text-accent hover:bg-hover/70 underline decoration-dashed decoration-muted/60 underline-offset-2 hover:decoration-accent'
+          }`}
+        >
+          {label}
+        </button>
+      );
+    };
     return (
       <>
         <div className="flex flex-wrap items-center gap-0.5">
-          <button
-            type="button"
-            aria-pressed={todayActive}
-            title={watchCopy(lang, 'viewTodayEvents')}
-            onClick={(e) => {
-              e.stopPropagation();
-              selectWatchEventScope(w.id, true);
-            }}
-            className={
-              todayActive
-                ? 'px-1.5 py-0.5 rounded-[5px] bg-surface text-accent font-semibold border border-[var(--color-text-accent)]/35 cursor-pointer'
-                : 'px-1 py-0.5 rounded-[5px] text-secondary hover:text-accent hover:bg-hover/70 underline decoration-dashed decoration-muted/60 underline-offset-2 hover:decoration-accent cursor-pointer transition-colors'
-            }
-          >
-            {labels.todayLabel}
-          </button>
+          {renderScopeButton(true, labels.todayLabel)}
           <span className="text-muted mx-0.5" aria-hidden="true">
             /
           </span>
-          <button
-            type="button"
-            aria-pressed={allActive}
-            title={watchCopy(lang, 'viewAllEvents')}
-            onClick={(e) => {
-              e.stopPropagation();
-              selectWatchEventScope(w.id, false);
-            }}
-            className={
-              allActive
-                ? 'px-1.5 py-0.5 rounded-[5px] bg-surface text-accent font-semibold border border-[var(--color-text-accent)]/35 cursor-pointer'
-                : 'px-1 py-0.5 rounded-[5px] text-secondary hover:text-accent hover:bg-hover/70 underline decoration-dashed decoration-muted/60 underline-offset-2 hover:decoration-accent cursor-pointer transition-colors'
-            }
-          >
-            {labels.totalLabel}
-          </button>
+          {renderScopeButton(false, labels.totalLabel)}
         </div>
         <div className="text-[11px] text-muted">{detail}</div>
       </>
@@ -1011,11 +1001,11 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                             type="button"
                             aria-pressed={active}
                             onClick={() => setEventScope(todayOnly)}
-                            className={
+                            className={`min-h-[44px] min-w-[44px] md:min-h-[24px] md:min-w-[24px] px-2.5 py-1 rounded-[6px] text-[12px] font-medium cursor-pointer ${
                               active
-                                ? 'px-2.5 py-1 rounded-[6px] text-[12px] font-medium bg-surface text-primary shadow-xs cursor-pointer'
-                                : 'px-2.5 py-1 rounded-[6px] text-[12px] text-secondary hover:text-primary cursor-pointer'
-                            }
+                                ? 'bg-surface text-primary shadow-xs'
+                                : 'text-secondary hover:text-primary'
+                            }`}
                           >
                             {label}
                           </button>
