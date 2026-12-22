@@ -9,8 +9,6 @@ def normalize_system_log_level_filter(level: Optional[str]) -> Optional[str]:
         return None
     if value == "warn":
         return "warning"
-    if value == "err":
-        return "error"
     return value
 
 

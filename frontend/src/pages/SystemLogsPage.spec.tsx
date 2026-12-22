@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../components/ui';
+import { I18nProvider, useI18n } from '../contexts/I18nContext';
 import { SystemLogsPage } from './SystemLogsPage';
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -33,9 +34,14 @@ function renderPage(ui: ReactNode) {
   });
   return render(
     <QueryClientProvider client={client}>
-      <ToastProvider>{ui}</ToastProvider>
+      <I18nProvider><ToastProvider>{ui}</ToastProvider></I18nProvider>
     </QueryClientProvider>,
   );
+}
+
+function LanguageToggle() {
+  const { toggleLang } = useI18n();
+  return <button onClick={toggleLang}>toggle-test-language</button>;
 }
 
 function makeLog(id: number, overrides: Record<string, unknown> = {}) {
@@ -70,6 +76,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe('SystemLogsPage', () => {
@@ -339,5 +346,65 @@ describe('SystemLogsPage', () => {
       ),
     );
     expect(await screen.findByText('已触发归档重试')).toBeInTheDocument();
+  });
+
+  it('switches log chrome and filters live to English and exposes pressed filter state', async () => {
+    mockFetch((url) => {
+      if (url.pathname !== '/api/system-logs') return undefined;
+      listCalls.push(url);
+      return jsonResponse({
+        logs: [makeLog(21, { message: 'audit-row', can_retry: true })],
+        total: 1,
+        limit: 100,
+        offset: 0,
+      });
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <I18nProvider>
+          <LanguageToggle />
+          <ToastProvider><SystemLogsPage sseLive /></ToastProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findAllByText('audit-row');
+    expect(screen.getByRole('button', { name: '全部' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('switch', { name: 'SSE 实时跟随' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'toggle-test-language' }));
+    expect(screen.getByRole('heading', { name: 'System Logs' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('columnheader', { name: 'Time' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Log category' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Today only' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'SSE Auto-follow' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy Page' })).toBeInTheDocument();
+    expect(screen.getByText('Showing 1–1 of 1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry Archive' })).toBeInTheDocument();
+    expect(screen.getAllByText('INFO').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getAllByText('audit-row')[0]);
+    expect(screen.getByRole('heading', { name: 'Log Details #21' })).toBeInTheDocument();
+    expect(screen.getAllByText('Retry Archive').length).toBeGreaterThan(1);
+    expect(screen.getAllByRole('button', { name: 'Close' }).length).toBeGreaterThan(0);
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Log category' }), { target: { value: 'archive' } });
+    await waitFor(() => expect(new URL(listCalls.at(-1)!).searchParams.get('category')).toBe('archive'));
+  });
+
+  it('shows localized loading and error states for rejected log requests', async () => {
+    let rejectLogs!: (error: Error) => void;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input).startsWith('/api/system-logs')) {
+        return new Promise<Response>((_, reject) => { rejectLogs = reject; });
+      }
+      return Promise.reject(new Error('unexpected'));
+    }));
+    renderPage(<SystemLogsPage sseLive />);
+    expect(screen.getByRole('status')).toHaveTextContent('正在加载系统日志…');
+    rejectLogs(new Error('boom'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('加载系统日志失败：boom');
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
   });
 });

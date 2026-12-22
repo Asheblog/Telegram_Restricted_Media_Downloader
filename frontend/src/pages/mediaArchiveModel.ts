@@ -1,3 +1,5 @@
+import { DICT } from '../contexts/i18nMessages';
+
 export interface MediaScanItem {
   item_id: number;
   task_id: number;
@@ -49,15 +51,25 @@ export interface RetryMediaItemsResult {
   task_ids?: number[];
 }
 
-export function retryResultNotice(result: RetryMediaItemsResult): { message: string; kind: 'success' | 'warning' | 'info' } {
+type Translate = (key: string) => string;
+const defaultTranslate: Translate = (key) => DICT[key]?.zh ?? key;
+
+export function retryResultNotice(
+  result: RetryMediaItemsResult,
+  t: Translate = defaultTranslate,
+): { message: string; kind: 'success' | 'warning' | 'info' } {
   const retried = Number(result.retried_items);
   const busy = Number(result.busy_items || 0);
   if (busy > 0) {
-    const prefix = Number.isFinite(retried) ? `已重试 ${retried} 个失败项` : '已触发失败项重试';
-    return { message: `${prefix}，另有 ${busy} 项任务正在运行被跳过`, kind: 'warning' };
+    const message = Number.isFinite(retried)
+      ? t('mediaRetryBusy').replace('{retried}', String(retried)).replace('{busy}', String(busy))
+      : t('mediaRetryTriggeredBusy').replace('{busy}', String(busy));
+    return { message, kind: 'warning' };
   }
-  if (Number.isFinite(retried)) return { message: `已重试 ${retried} 个失败项`, kind: 'success' };
-  return { message: '已触发失败项重试', kind: 'info' };
+  if (Number.isFinite(retried)) {
+    return { message: t('mediaRetryDone').replace('{retried}', String(retried)), kind: 'success' };
+  }
+  return { message: t('mediaRetryTriggered'), kind: 'info' };
 }
 
 export function isMissingPlanError(error: unknown): boolean {
@@ -126,6 +138,39 @@ export const ARCHIVE_ACTION_LABELS: Record<string, string> = {
   skip_invalid: '无效',
 };
 
+const ARCHIVE_BUCKET_KEYS: Record<string, string> = {
+  executable: 'archiveBucketExecutable',
+  move: 'archiveBucketMove',
+  needs_confirm: 'archiveBucketNeedsConfirm',
+  needs_review: 'archiveBucketNeedsReview',
+  '': 'filterAll',
+};
+
+const ARCHIVE_ACTION_KEYS: Record<string, string> = {
+  move: 'archiveActionMove',
+  needs_confirm: 'archiveActionNeedsConfirm',
+  needs_review: 'archiveActionNeedsReview',
+  skip_already: 'archiveActionSkipAlready',
+  skip_nested: 'archiveActionSkipNested',
+  skip_invalid: 'archiveActionSkipInvalid',
+};
+
+export function archiveBucketLabel(
+  t: (key: string) => string,
+  bucket: string,
+): string {
+  const key = ARCHIVE_BUCKET_KEYS[bucket];
+  return key !== undefined ? t(key) : bucket;
+}
+
+export function archiveActionLabel(
+  t: (key: string) => string,
+  action: string | null | undefined,
+): string {
+  const key = action ? ARCHIVE_ACTION_KEYS[action] : undefined;
+  return key ? t(key) : ARCHIVE_ACTION_LABELS[action || ''] || action || t('archiveActionMove');
+}
+
 export function archiveBucketCount(summary: Record<string, number> | undefined, bucket: string): number {
   const data = summary || {};
   if (bucket === 'executable') return Number(data.executable ?? Number(data.move || 0) + Number(data.needs_confirm || 0));
@@ -157,16 +202,20 @@ export function archivePlanQuery(
   return `/api/archive/author-plan-moves?${qs.toString()}`;
 }
 
-export function mediaCleanupSummary(result: MediaCleanupResult): { message: string; kind: 'success' | 'warning' } {
+export function mediaCleanupSummary(
+  result: MediaCleanupResult,
+  t: Translate = defaultTranslate,
+): { message: string; kind: 'success' | 'warning' } {
   const failedCount =
     (result.item_result?.failed?.length || 0) + (result.orphan_result?.failed?.length || 0);
+  const deleted = String(result.total_deleted_count || 0);
   if (failedCount > 0) {
     return {
-      message: `已清理 ${result.total_deleted_count || 0} 项，但有 ${failedCount} 项清理失败，请查看服务日志`,
+      message: t('mediaCleanupPartial').replace('{deleted}', deleted).replace('{failed}', String(failedCount)),
       kind: 'warning',
     };
   }
-  return { message: `已清理 ${result.total_deleted_count || 0} 项`, kind: 'success' };
+  return { message: t('mediaCleanupDone').replace('{deleted}', deleted), kind: 'success' };
 }
 
 export function mediaItemPaths(item: MediaScanItem): string[] {

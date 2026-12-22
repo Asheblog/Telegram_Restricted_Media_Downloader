@@ -1,14 +1,12 @@
+import type { Lang } from '../contexts/I18nContext';
+import { watchCopy } from './liveAuditCopy';
+
 export interface WatchMediaTypeOption {
   value: string;
   label: string;
 }
 
-export const ARCHIVE_TITLE_SOURCE_OPTIONS: WatchMediaTypeOption[] = [
-  { value: 'auto', label: '自动' },
-  { value: 'title', label: '优先标题' },
-  { value: 'hashtag', label: '优先标签' },
-  { value: 'body', label: '优先正文' },
-];
+export const ARCHIVE_TITLE_SOURCE_OPTIONS = ['auto', 'title', 'hashtag', 'body'] as const;
 
 export interface WatchesViewModelOptions {
   message_filter_media_types?: Array<WatchMediaTypeOption | string>;
@@ -214,16 +212,16 @@ export function watchDisplayCounts(watch: {
   deferred_comment_count?: number;
   download_queue_count?: number;
   download_completed_count?: number;
-}): { primary: string; detail: string } {
+}, lang: Lang = 'zh'): { primary: string; detail: string } {
   if (watch.type === 'download') {
     return {
-      primary: `队列 ${Number(watch.download_queue_count ?? 0)}`,
-      detail: `已完成 ${Number(watch.download_completed_count ?? 0)}`,
+      primary: `${watchCopy(lang, 'queue')} ${Number(watch.download_queue_count ?? 0)}`,
+      detail: `${watchCopy(lang, 'completed')} ${Number(watch.download_completed_count ?? 0)}`,
     };
   }
   return {
-    primary: `今日 ${Number(watch.today_count ?? 0)} / 共 ${Number(watch.event_count ?? 0)}`,
-    detail: `延迟评论 ${Number(watch.deferred_comment_count ?? 0)}`,
+    primary: `${watchCopy(lang, 'today')} ${Number(watch.today_count ?? 0)} / ${watchCopy(lang, 'allTime')} ${Number(watch.event_count ?? 0)}`,
+    detail: `${watchCopy(lang, 'deferredComments')} ${Number(watch.deferred_comment_count ?? 0)}`,
   };
 }
 
@@ -254,10 +252,11 @@ export function validateWatchForm(
   targetLink: string,
   isEdit = false,
   sourceCount = 1,
+  lang: Lang = 'zh',
 ): string | null {
-  if (!sourceLink.trim()) return '请输入来源频道链接';
-  if (isEdit && sourceCount > 1) return '编辑监听规则时只能保留一个来源频道';
-  if (formType === 'forward' && !targetLink.trim()) return '请输入目标频道链接';
+  if (!sourceLink.trim()) return watchCopy(lang, 'missingSource');
+  if (isEdit && sourceCount > 1) return watchCopy(lang, 'tooManySources');
+  if (formType === 'forward' && !targetLink.trim()) return watchCopy(lang, 'missingTarget');
   return null;
 }
 
@@ -265,11 +264,11 @@ export function normalizeCommentDelayFormValue(value: number | null | undefined)
   return value === null || value === undefined ? '' : String(value);
 }
 
-export function validateCommentDelay(input: string, includeComment: boolean): string | null {
+export function validateCommentDelay(input: string, includeComment: boolean, lang: Lang = 'zh'): string | null {
   if (!includeComment || input.trim() === '') return null;
   const value = Number(input);
   if (!Number.isInteger(value) || value < 0 || value > 1440) {
-    return '延迟分钟数必须是 0–1440 的整数，或留空继承全局设置';
+    return watchCopy(lang, 'invalidDelay');
   }
   return null;
 }
@@ -279,6 +278,7 @@ export class PartialWatchCreateError extends Error {
   readonly failedSource: string;
   readonly total: number;
   readonly remainingSources: string[];
+  readonly reason: string;
 
   constructor(created: number, links: string[], failedSource: string, cause: string) {
     const total = links.length;
@@ -287,6 +287,7 @@ export class PartialWatchCreateError extends Error {
     this.created = created;
     this.failedSource = failedSource;
     this.total = total;
+    this.reason = cause;
     this.remainingSources = links.slice(created);
   }
 }
@@ -307,7 +308,7 @@ export async function createWatchesOneByOne(
       await post(body);
       created += 1;
     } catch (error) {
-      throw new PartialWatchCreateError(created, links, link, (error as Error).message || '未知错误');
+      throw new PartialWatchCreateError(created, links, link, (error as Error).message);
     }
   }
   return { created };
@@ -320,11 +321,7 @@ export function allowedDeferredActions(status: string): Array<'run-now' | 'cance
   return [];
 }
 
-export function sseStatusView(sseLive: boolean | undefined): {
-  state: 'live' | 'offline' | 'unknown';
-  text: string;
-} {
-  if (sseLive === true) return { state: 'live', text: '● SSE 实时' };
-  if (sseLive === false) return { state: 'offline', text: '○ SSE 离线' };
-  return { state: 'unknown', text: '○ SSE 状态未知' };
+export function sseStatusView(sseLive: boolean | undefined, lang: Lang = 'zh') {
+  const state = sseLive === true ? 'live' : sseLive === false ? 'offline' : 'unknown';
+  return { state, text: watchCopy(lang, state) };
 }

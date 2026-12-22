@@ -29,11 +29,13 @@ import { getSettingValue } from '../lib/settingsPatch';
 import { useI18n } from '../contexts/I18nContext';
 import type { ViewKey } from '../lib/routes';
 import type { MediaScanResponse } from './mediaArchiveModel';
+import { overviewCopy } from './liveAuditCopy';
 
 export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
+  const copy = overviewCopy[lang];
   const [retrying, setRetrying] = useState(false);
 
   const tasksQuery = useQuery({
@@ -68,7 +70,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
   const retryMutation = useMutation({
     mutationFn: (itemIds: number[]) => api.post('/api/media/retry', { item_ids: itemIds }),
     onSuccess: () => {
-      notify('已触发失败项重试', 'success');
+      notify(copy.retrySubmitted, 'success');
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
       void queryClient.invalidateQueries({ queryKey: ['media-scan-failed'] });
     },
@@ -146,7 +148,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
             {(taskStats?.running_tasks ?? 0) + (taskStats?.pending_tasks ?? 0)}
           </div>
           <div className="text-[12px] text-muted">
-            {taskStats?.running_tasks ?? 0} {t('kpiRunningPendingPaused')} · {taskStats?.pending_tasks ?? 0} / {taskStats?.paused_tasks ?? 0}
+            {copy.taskCounts(taskStats?.running_tasks ?? 0, taskStats?.pending_tasks ?? 0, taskStats?.paused_tasks ?? 0)}
           </div>
         </Card>
         <Card className="space-y-1">
@@ -168,17 +170,18 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
             {t('kpiTotalFailedTasks')} {taskStats?.failed_tasks ?? 0} {t('unitItems')}
           </div>
         </Card>
-        <Card
-          className="space-y-1 cursor-pointer hover:border-[var(--color-status-danger-text)]/50 transition-colors"
+        <button
+          type="button"
+          className="bg-surface border border-line rounded-[12px] p-4 space-y-1 text-left cursor-pointer hover:border-[var(--color-status-danger-text)]/50 transition-colors"
           onClick={() => onNavigate('media')}
         >
-          <div className="text-[12px] text-secondary">{t('kpiFailedItems')}</div>
-          <div className="text-[24px] font-bold leading-[30px] text-[var(--color-status-danger-text)] flex items-baseline gap-1">
+          <span className="block text-[12px] text-secondary">{t('kpiFailedItems')}</span>
+          <span className="text-[24px] font-bold leading-[30px] text-[var(--color-status-danger-text)] flex items-baseline gap-1">
             <span className="mono">{failedItemCount}</span>
             <span className="text-[13px] font-normal text-muted">{t('unitItems')}</span>
-          </div>
-          <div className="text-[12px] text-muted">{t('kpiClickToRetry')}</div>
-        </Card>
+          </span>
+          <span className="block text-[12px] text-muted">{t('kpiClickToRetry')}</span>
+        </button>
       </div>
 
       {/* Main 2-column grid */}
@@ -202,10 +205,11 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
               <div className="h-[160px] flex items-end gap-3 pt-4 overflow-x-auto">
                 {chartRows.slice(0, 8).map((row, idx) => {
                   const h = Math.max(16, Math.round((row.total / maxChannelTotal) * 110));
+                  const channel = row.is_other ? copy.otherChannels : row.channel;
                   const isLast = idx === chartRows.length - 1;
                   return (
-                    <div key={row.channel} className="flex-1 min-w-[66px] flex flex-col items-center gap-1.5">
-                      <span className="mono text-[11px] text-secondary">{row.total} 项</span>
+                    <div key={row.is_other ? 'other-channels' : `channel:${row.channel}`} className="flex-1 min-w-[66px] flex flex-col items-center gap-1.5">
+                      <span className="mono text-[11px] text-secondary">{row.total} {t('unitItems')}</span>
                       <div
                         className="w-full max-w-[46px] rounded-[6px] transition-all"
                         style={{
@@ -214,10 +218,10 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                             ? 'var(--color-brand-primary)'
                             : 'var(--color-status-running-bg)',
                         }}
-                        title={`${row.channel}: 成功 ${row.success} / 失败 ${row.failure} / 跳过 ${row.skip}`}
+                        title={`${channel}: ${t('filterSuccess')} ${row.success} / ${t('kpiFailed')} ${row.failure} / ${t('filterSkipped')} ${row.skip}`}
                       />
-                      <span className="mono text-[11px] text-muted truncate max-w-[80px]" title={row.channel}>
-                        {row.channel}
+                      <span className="mono text-[11px] text-muted truncate max-w-[80px]" title={channel}>
+                        {channel}
                       </span>
                     </div>
                   );
@@ -250,13 +254,13 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                 </div>
                 <div className="flex flex-wrap gap-4 text-[12px]">
                   <span className="text-accent">
-                    ● 成功率 {stats?.summary?.success_rate ?? 0}%（{stats?.summary?.downloads_total ? Math.round(((stats.summary.downloads_total - stats.summary.failure_count - stats.summary.skip_count) * 100) / stats.summary.downloads_total) : 0}%）
+                    ● {t('kpiSuccessRateFail')} {stats?.summary?.success_rate ?? 0}%
                   </span>
                   <span className="text-[var(--color-status-danger-text)]">
-                    ● 失败 {stats?.summary?.failure_count ?? 0} 项
+                    ● {t('kpiFailed')} {stats?.summary?.failure_count ?? 0} {t('unitItems')}
                   </span>
                   <span className="text-secondary">
-                    ● 跳过 {stats?.summary?.skip_count ?? 0} 项
+                    ● {t('filterSkipped')} {stats?.summary?.skip_count ?? 0} {t('unitItems')}
                   </span>
                 </div>
               </div>
@@ -303,7 +307,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                             {speed > 0 ? ` · ${formatSpeed(speed)}` : ''}
                           </span>
                           <Button size="sm" variant="secondary" onClick={() => onNavigate('transfers')}>
-                            详情
+                            {t('detail')}
                           </Button>
                         </div>
                       </div>
@@ -367,7 +371,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
               </div>
               {diskPath && (
                 <div className="text-[11px] text-muted mono truncate" title={diskPath}>
-                  {t('diskProbePath')}：{diskPath}
+                  {t('diskProbePath')}: {diskPath}
                 </div>
               )}
               {activeSpeed > 0 && (
@@ -410,17 +414,17 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                     style={{ backgroundColor: 'var(--color-status-danger-bg)' }}
                   >
                     <div className="text-[13px] font-medium text-primary truncate">
-                      {item.file_name || `Item #${item.item_id}`}
+                      {item.file_name || `${copy.item} #${item.item_id}`}
                     </div>
                     <div
                       className="text-[12px] line-clamp-2"
                       style={{ color: 'var(--color-status-danger-text)' }}
                     >
-                      {item.error_message || '转存失败，可重试'}
+                      {item.error_message || copy.retryableFailure}
                     </div>
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       <span className="mono text-[11px] text-secondary truncate">
-                        {item.source_link?.replace(/^https?:\/\//, '') || `Task #${item.task_id}`}
+                        {item.source_link?.replace(/^https?:\/\//, '') || `${copy.task} #${item.task_id}`}
                       </span>
                       <Button
                         size="sm"
@@ -428,7 +432,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                         disabled={retryMutation.isPending}
                         onClick={() => retryMutation.mutate([item.item_id])}
                       >
-                        重试
+                        {t('retry')}
                       </Button>
                     </div>
                   </div>

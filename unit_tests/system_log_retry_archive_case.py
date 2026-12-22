@@ -2,6 +2,7 @@
 """Manual archive retry from system logs (not_found)."""
 import http.client
 import json
+import sys
 import tempfile
 import threading
 import unittest
@@ -10,6 +11,8 @@ from types import SimpleNamespace
 from unit_tests.pyrogram_stub import install_pyrogram_stub
 
 install_pyrogram_stub()
+_ORIGINAL_ARGV = sys.argv
+sys.argv = [_ORIGINAL_ARGV[0]]
 
 from module.adapters.pikpak.integration import PikpakIntegrationManager
 from module.adapters.webui.server import WebUiServer
@@ -20,6 +23,8 @@ from module.persistence.system_log import (
 )
 from module.persistence.transfer_store import TransferStatus, TransferStore
 from module.webops.operations import WebOperationsMixin
+
+sys.argv = _ORIGINAL_ARGV
 
 
 class _ArchiveRetryHost(WebOperationsMixin):
@@ -426,6 +431,134 @@ class SystemLogRetryArchiveCase(unittest.TestCase):
                     self.assertEqual(1, total, query_level)
                     self.assertEqual([expected_msg], [row['message'] for row in logs], query_level)
             finally:
+                store.close()
+
+    def test_list_system_logs_level_filter_matches_mixed_case_stored_rows_and_warn(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            store = TransferStore(directory=directory)
+            try:
+                store.add_system_log('watch', 'run', 'upper info', level='INFO')
+                store.add_system_log('watch', 'run', 'mixed warning', level='Warning')
+                store.add_system_log('watch', 'run', 'upper warn alias', level='WARN')
+                store.add_system_log('watch', 'run', 'upper error', level='ERROR')
+
+                cases = (
+                    ('info', ['upper info']),
+                    ('INFO', ['upper info']),
+                    ('warning', ['upper warn alias', 'mixed warning']),
+                    ('WARN', ['upper warn alias', 'mixed warning']),
+                    ('error', ['upper error']),
+                )
+                for query_level, expected_messages in cases:
+                    logs, total = store.list_system_logs(limit=10, level=query_level)
+                    self.assertEqual(len(expected_messages), total, query_level)
+                    self.assertEqual(
+                        expected_messages,
+                        [row['message'] for row in logs],
+                        query_level,
+                    )
+            finally:
+                store.close()
+
+    def test_list_system_logs_level_filter_preserves_err_and_other_valid_levels(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            store = TransferStore(directory=directory)
+            try:
+                store.add_system_log('watch', 'run', 'legacy err msg', level='err')
+                store.add_system_log('watch', 'run', 'error msg', level='error')
+                store.add_system_log('watch', 'run', 'debug msg', level='Debug')
+                store.add_system_log('watch', 'run', 'critical msg', level='CRITICAL')
+
+                for query_level, expected_msg in (
+                    ('err', 'legacy err msg'),
+                    ('ERR', 'legacy err msg'),
+                    ('error', 'error msg'),
+                    ('ERROR', 'error msg'),
+                    ('debug', 'debug msg'),
+                    ('DEBUG', 'debug msg'),
+                    ('critical', 'critical msg'),
+                ):
+                    logs, total = store.list_system_logs(limit=10, level=query_level)
+                    self.assertEqual(1, total, query_level)
+                    self.assertEqual([expected_msg], [row['message'] for row in logs], query_level)
+            finally:
+                store.close()
+
+    def test_api_system_logs_level_filter_pagination_order_export_and_valid_levels(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            store = TransferStore(directory=directory)
+            host = _ArchiveRetryHost(store, SimpleNamespace())
+            server = WebUiServer(
+                store=store,
+                operations=host,
+                username='admin',
+                password='pass',
+            )
+            server.start(open_browser=False)
+            try:
+                info_one_id = store.add_system_log('watch', 'run', 'info one', level='info')
+                store.add_system_log('archive', 'run', 'error one', level='error')
+                store.add_system_log('watch', 'run', 'warning lower', level='warning')
+                info_two_id = store.add_system_log('watch', 'run', 'info two', level='Info')
+                warning_upper_id = store.add_system_log('archive', 'run', 'warning upper', level='WARNING')
+                store.add_system_log('filter', 'run', 'info three', level='INFO')
+                store.add_system_log('watch', 'run', 'debug one', level='Debug')
+                store.add_system_log('watch', 'run', 'legacy err one', level='ERR')
+
+                conn = http.client.HTTPConnection(server.host, server.port, timeout=5)
+                headers = self._login_headers(conn)
+
+                conn.request('GET', '/api/system-logs?level=iNfO&limit=2&offset=1', headers=headers)
+                response = conn.getresponse()
+                body = json.loads(response.read().decode('utf-8'))
+                self.assertEqual(200, response.status)
+                self.assertEqual(3, body['total'])
+                self.assertEqual(2, body['limit'])
+                self.assertEqual(1, body['offset'])
+                self.assertEqual(
+                    [info_two_id, info_one_id],
+                    [entry['id'] for entry in body['logs']],
+                )
+
+                conn.request('GET', '/api/system-logs?level=info&category=watch&limit=1', headers=headers)
+                response = conn.getresponse()
+                body = json.loads(response.read().decode('utf-8'))
+                self.assertEqual(200, response.status)
+                self.assertEqual(2, body['total'])
+                self.assertEqual([info_two_id], [entry['id'] for entry in body['logs']])
+
+                conn.request('GET', '/api/system-logs?level=WARN&limit=10', headers=headers)
+                response = conn.getresponse()
+                body = json.loads(response.read().decode('utf-8'))
+                self.assertEqual(200, response.status)
+                self.assertEqual(2, body['total'])
+                self.assertEqual([warning_upper_id], [entry['id'] for entry in body['logs'][:1]])
+
+                conn.request('GET', '/api/system-logs?level=DEBUG&limit=10', headers=headers)
+                response = conn.getresponse()
+                body = json.loads(response.read().decode('utf-8'))
+                self.assertEqual(200, response.status)
+                self.assertEqual(1, body['total'])
+                self.assertEqual('debug one', body['logs'][0]['message'])
+
+                conn.request('GET', '/api/system-logs?level=not-a-level&limit=10', headers=headers)
+                response = conn.getresponse()
+                body = json.loads(response.read().decode('utf-8'))
+                self.assertEqual(200, response.status)
+                self.assertEqual(0, body['total'])
+                self.assertEqual([], body['logs'])
+
+                conn.request('GET', '/api/system-logs/export?level=WARN', headers=headers)
+                response = conn.getresponse()
+                export_text = response.read().decode('utf-8')
+                self.assertEqual(200, response.status)
+                lines = export_text.splitlines()
+                self.assertEqual(2, len(lines))
+                self.assertIn('warning upper', export_text)
+                self.assertIn('warning lower', export_text)
+                self.assertNotIn('info one', export_text)
+            finally:
+                server.stop()
                 store.close()
 
 
