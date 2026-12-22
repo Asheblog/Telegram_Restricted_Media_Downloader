@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Download, Upload, Trash2, Pencil, Clock, Eye, AlertTriangle } from 'lucide-react';
 import { api, withTzQuery } from '../api/client';
@@ -92,6 +92,68 @@ function deferredStatusLabel(status: string): string {
   return labels[status] || status;
 }
 
+const INSPECTOR_PAGE_SIZE = 8;
+
+function InspectorPager({
+  total,
+  offset,
+  pageSize,
+  onOffsetChange,
+  onPageSizeChange,
+  pageSizeOptions,
+}: {
+  total: number;
+  offset: number;
+  pageSize: number;
+  onOffsetChange: (nextOffset: number) => void;
+  onPageSizeChange?: (nextSize: number) => void;
+  pageSizeOptions?: number[];
+}) {
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const currentPage = Math.min(totalPages, Math.floor(offset / pageSize) + 1);
+  return (
+    <div className="border-t border-line-subtle pt-2.5 mt-1 flex flex-wrap items-center justify-between gap-2 text-[12px] text-secondary">
+      <div className="flex items-center gap-2">
+        <span className="mono">
+          第 {currentPage} / {totalPages} 页 · 共 {total} 条
+        </span>
+        {onPageSizeChange && pageSizeOptions && (
+          <select
+            aria-label="每页显示条数"
+            value={pageSize}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+            className="h-[24px] px-1.5 rounded-[6px] bg-surface border border-line text-[11px] text-secondary"
+          >
+            {pageSizeOptions.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt} 条/页
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={offset <= 0}
+          onClick={() => onOffsetChange(Math.max(0, offset - pageSize))}
+        >
+          上一页
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={offset + pageSize >= total}
+          onClick={() => onOffsetChange(offset + pageSize)}
+        >
+          下一页
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
@@ -100,6 +162,10 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const [tab, setTab] = useState<WatchTab>('active');
   const [selectedWatchId, setSelectedWatchId] = useState<string | null>(null);
   const [eventFilter, setEventFilter] = useState<'' | 'success' | 'skipped' | 'failure'>('');
+  const [eventPageSize, setEventPageSize] = useState(INSPECTOR_PAGE_SIZE);
+  const [eventOffset, setEventOffset] = useState(0);
+  const [downloadOffset, setDownloadOffset] = useState(0);
+  const [deferredOffset, setDeferredOffset] = useState(0);
   const [createOpen, setCreateOpen] = useState(false);
   const [editingWatch, setEditingWatch] = useState<WatchModel | null>(null);
   const [formError, setFormError] = useState('');
@@ -136,9 +202,12 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const mediaTypeOptionValues = mediaTypeOptions.map((option) => option.value);
 
   const eventsQuery = useQuery({
-    queryKey: ['watch-events', selectedWatchId, eventFilter],
+    queryKey: ['watch-events', selectedWatchId, eventFilter, eventOffset, eventPageSize],
     queryFn: () => {
-      const qs = new URLSearchParams({ limit: '40', offset: '0' });
+      const qs = new URLSearchParams({
+        limit: String(eventPageSize),
+        offset: String(eventOffset),
+      });
       if (eventFilter) qs.set('status', eventFilter);
       return api.get<WatchEventsResponse>(
         withTzQuery(
@@ -149,6 +218,22 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     enabled: Boolean(selectedWatchId),
     refetchInterval: 10000,
   });
+
+  useEffect(() => {
+    setEventOffset(0);
+  }, [selectedWatchId, eventFilter, eventPageSize]);
+
+  useEffect(() => {
+    setDownloadOffset(0);
+    setDeferredOffset(0);
+  }, [selectedWatchId, tab]);
+
+  const eventsTotal = eventsQuery.data?.total ?? 0;
+  useEffect(() => {
+    if (eventsTotal > 0 && eventOffset >= eventsTotal) {
+      setEventOffset(Math.floor((eventsTotal - 1) / eventPageSize) * eventPageSize);
+    }
+  }, [eventsTotal, eventOffset, eventPageSize]);
 
   const downloadTasksQuery = useQuery({
     queryKey: ['watch-download-tasks', selectedWatchId],
@@ -351,6 +436,15 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
 
   const downloadCounts = downloadTasksQuery.data?.counts;
   const deferredCaptures = deferredQuery.data?.captures ?? [];
+  const allDownloadTasks = downloadTasksQuery.data?.tasks ?? [];
+  const deferredTotal = deferredCaptures.length;
+  const downloadTotal = allDownloadTasks.length;
+  const safeDeferredOffset =
+    deferredTotal > 0 ? Math.min(deferredOffset, Math.floor((deferredTotal - 1) / INSPECTOR_PAGE_SIZE) * INSPECTOR_PAGE_SIZE) : 0;
+  const safeDownloadOffset =
+    downloadTotal > 0 ? Math.min(downloadOffset, Math.floor((downloadTotal - 1) / INSPECTOR_PAGE_SIZE) * INSPECTOR_PAGE_SIZE) : 0;
+  const visibleDeferredCaptures = deferredCaptures.slice(safeDeferredOffset, safeDeferredOffset + INSPECTOR_PAGE_SIZE);
+  const visibleDownloadTasks = allDownloadTasks.slice(safeDownloadOffset, safeDownloadOffset + INSPECTOR_PAGE_SIZE);
 
   return (
     <div className="space-y-4">
@@ -527,7 +621,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                         该监听暂无延迟抓取队列
                       </div>
                     ) : (
-                      deferredCaptures.map((cap) => {
+                      visibleDeferredCaptures.map((cap) => {
                         const actions = allowedDeferredActions(cap.status);
                         return (
                           <div key={cap.id} className="rounded-[8px] bg-subtle p-2.5 space-y-1.5">
@@ -604,6 +698,14 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                         );
                       })
                     )}
+                    {deferredTotal > INSPECTOR_PAGE_SIZE && (
+                      <InspectorPager
+                        total={deferredTotal}
+                        offset={safeDeferredOffset}
+                        pageSize={INSPECTOR_PAGE_SIZE}
+                        onOffsetChange={setDeferredOffset}
+                      />
+                    )}
                   </div>
                 )}
               </>
@@ -628,10 +730,10 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                       <div className="py-8 text-center text-[13px] text-[var(--color-status-danger-text)]">
                         读取下载任务失败：{(downloadTasksQuery.error as Error).message}
                       </div>
-                    ) : (downloadTasksQuery.data?.tasks ?? []).length === 0 ? (
+                    ) : allDownloadTasks.length === 0 ? (
                       <div className="py-8 text-center text-[13px] text-muted">暂无关联下载任务</div>
                     ) : (
-                      (downloadTasksQuery.data?.tasks ?? []).map((t: TaskModel) => (
+                      visibleDownloadTasks.map((t: TaskModel) => (
                         <div key={t.id} className="rounded-[8px] bg-subtle p-2.5 space-y-1">
                           <div className="flex items-center justify-between gap-2">
                             <span className="mono text-[12px] text-accent">#{t.id}</span>
@@ -643,6 +745,14 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                           </div>
                         </div>
                       ))
+                    )}
+                    {downloadTotal > INSPECTOR_PAGE_SIZE && (
+                      <InspectorPager
+                        total={downloadTotal}
+                        offset={safeDownloadOffset}
+                        pageSize={INSPECTOR_PAGE_SIZE}
+                        onOffsetChange={setDownloadOffset}
+                      />
                     )}
                   </div>
                 )}
@@ -702,7 +812,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                         );
                       })}
                     </div>
-                    <div className="space-y-2 overflow-y-auto flex-1">
+                    <div className="space-y-1.5 overflow-y-auto flex-1">
                       {eventsQuery.isError ? (
                         <div className="py-8 text-center text-[13px] text-[var(--color-status-danger-text)]">
                           读取事件流失败：{(eventsQuery.error as Error).message}
@@ -711,21 +821,36 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                         <div className="py-8 text-center text-[13px] text-muted">暂无事件记录</div>
                       ) : (
                         (eventsQuery.data?.events ?? []).map((ev) => (
-                          <div key={ev.id} className="rounded-[8px] bg-subtle p-2.5 space-y-1">
+                          <div key={ev.id} className="rounded-[8px] bg-subtle px-2.5 py-2 space-y-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="mono text-[12px] text-accent">
-                                #{ev.source_message_id ?? ev.id}
-                              </span>
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span className="mono text-[12px] text-accent">
+                                  #{ev.source_message_id ?? ev.id}
+                                </span>
+                                <span className="mono text-[11px] text-muted">
+                                  {formatClock(ev.created_at)}
+                                </span>
+                              </div>
                               <StatusBadge status={ev.status} />
                             </div>
                             <div className="text-[12px] text-secondary break-words">{ev.message}</div>
-                            <div className="mono text-[11px] text-muted text-right">
-                              {formatClock(ev.created_at)}
-                            </div>
                           </div>
                         ))
                       )}
                     </div>
+                    {eventsTotal > 0 && (
+                      <InspectorPager
+                        total={eventsTotal}
+                        offset={eventOffset}
+                        pageSize={eventPageSize}
+                        pageSizeOptions={[5, 8, 10]}
+                        onPageSizeChange={(nextSize) => {
+                          setEventPageSize(nextSize);
+                          setEventOffset(0);
+                        }}
+                        onOffsetChange={setEventOffset}
+                      />
+                    )}
                   </>
                 )}
               </>
