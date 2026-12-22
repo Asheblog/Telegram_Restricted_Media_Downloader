@@ -130,11 +130,11 @@ export function AppShell({
   const languageName = lang === 'zh' ? '中文' : 'EN';
   const languageAction = t('switchLanguage');
   const utilityClass = clsx(
-    'inline-flex items-center justify-center gap-1.5 whitespace-nowrap motion-safe:transition-colors cursor-pointer text-[12px]',
-    collapsed ? 'size-9 rounded-[8px]' : 'h-8 rounded-[7px]',
+    'inline-flex items-center justify-center gap-1.5 whitespace-nowrap motion-safe:transition-colors cursor-pointer text-[13px]',
+    collapsed ? 'size-10 rounded-[9px]' : 'h-9 rounded-[8px]',
   );
   const utilitySurfaceClass = 'border border-line bg-surface hover:bg-subtle text-secondary hover:text-primary';
-  const utilityIconClass = collapsed ? 'size-4' : 'size-3.5';
+  const utilityIconClass = 'size-4';
 
   return (
     <div className="min-h-screen flex bg-canvas text-primary">
@@ -142,7 +142,7 @@ export function AppShell({
       <aside
         className={clsx(
           'hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-sidebar border-r border-line motion-safe:transition-[width,padding] motion-safe:duration-200',
-          collapsed ? 'w-[68px] p-2.5' : 'w-[232px] px-3 py-4',
+          collapsed ? 'w-[68px] p-2.5' : 'w-[240px] px-3.5 py-5',
         )}
       >
         {/* Edge-mounted sidebar collapse handle */}
@@ -153,7 +153,7 @@ export function AppShell({
           aria-controls={sidebarId}
           aria-expanded={!collapsed}
           title={toggleLabel}
-          className="absolute right-0 translate-x-1/2 top-[22px] z-20 size-[24px] rounded-full border border-line bg-surface shadow-sm flex items-center justify-center text-secondary hover:text-primary hover:border-focus hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-safe:transition-colors cursor-pointer"
+          className="absolute right-0 translate-x-1/2 top-[26px] z-20 size-[24px] rounded-full border border-line bg-surface shadow-sm flex items-center justify-center text-secondary hover:text-primary hover:border-focus hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-safe:transition-colors cursor-pointer"
         >
           <ChevronLeft
             aria-hidden="true"
@@ -163,25 +163,25 @@ export function AppShell({
 
         <div id={sidebarId} className="flex flex-1 min-h-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain">
           {/* Brand */}
-          <div className={clsx('flex items-center gap-2.5 pb-4 pt-1', collapsed ? 'justify-center px-0' : 'px-1.5')}>
-            <div className="w-8 h-8 rounded-[8px] bg-brand text-white flex items-center justify-center font-bold text-[15px] shrink-0">
+          <div className={clsx('flex items-center gap-3 pb-5 pt-1', collapsed ? 'justify-center px-0' : 'px-1.5')}>
+            <div className="w-9 h-9 rounded-[9px] bg-brand text-white flex items-center justify-center font-bold text-[16px] shrink-0">
               T
             </div>
             {!collapsed && (
               <div className="min-w-0">
-                <div className="text-[13px] font-semibold leading-tight truncate">{t('appTitle')}</div>
-                <div className="mono text-[11px] text-muted">v{version}</div>
+                <div className="text-[15px] font-semibold leading-tight truncate">{t('appTitle')}</div>
+                <div className="mono text-[12px] text-muted mt-0.5">v{version}</div>
               </div>
             )}
           </div>
 
           {!collapsed && (
-            <div className="px-2 pt-2 pb-1.5 text-[11px] font-medium text-muted tracking-wide">
+            <div className="px-3 pt-2 pb-2 text-[12px] font-medium text-muted tracking-wide">
               {t('workspaceGroup')}
             </div>
           )}
 
-          <nav className="flex flex-col gap-1 flex-1">
+          <nav className="flex flex-col gap-2 flex-1">
             {navItems.map((item) => {
               const Icon = item.icon;
               const active = item.key === workspace;
@@ -193,19 +193,19 @@ export function AppShell({
                   aria-current={active ? 'page' : undefined}
                   onClick={() => onNavigate(item.view)}
                   className={clsx(
-                    'flex items-center gap-2.5 h-9 shrink-0 rounded-[8px] text-[13px] motion-safe:transition-colors cursor-pointer relative',
-                    collapsed ? 'w-9 mx-auto justify-center px-0' : 'w-full px-2.5',
+                    'flex items-center shrink-0 rounded-[10px] text-[15px] leading-snug motion-safe:transition-colors cursor-pointer relative',
+                    collapsed ? 'size-10 mx-auto justify-center px-0' : 'w-full h-11 gap-3 px-3',
                     active
                       ? 'bg-accent-soft text-accent font-medium'
                       : 'text-secondary hover:bg-subtle hover:text-primary',
                   )}
                 >
-                  <Icon aria-hidden="true" className="w-4 h-4 shrink-0" />
+                  <Icon aria-hidden="true" className="w-[18px] h-[18px] shrink-0" />
                   <span className={collapsed ? 'sr-only' : 'flex-1 text-left truncate'}>{item.label}</span>
                   {item.badge !== undefined && item.badge > 0 && (
                     <span
                       className={collapsed ? 'sr-only' : clsx(
-                        'mono text-[11px] px-1.5 py-0.5 rounded-full leading-none',
+                        'mono text-[12px] px-2 py-0.5 rounded-full leading-none',
                         item.danger
                           ? 'bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)]'
                           : 'bg-subtle text-secondary',
@@ -218,7 +218,7 @@ export function AppShell({
                     <span
                       aria-hidden="true"
                       className={clsx(
-                        'absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full',
+                        'absolute top-2 right-2 w-1.5 h-1.5 rounded-full',
                         item.danger
                           ? 'bg-[var(--color-status-danger-text)]'
                           : 'bg-accent',
@@ -235,14 +235,14 @@ export function AppShell({
             <div
               title={sseLabel + ' · ' + remoteLabel}
               className={collapsed
-                ? 'mx-auto mb-1.5 w-9 h-7 rounded-[7px] bg-subtle flex items-center justify-center'
-                : 'rounded-[8px] border border-line bg-surface px-2.5 py-2 space-y-0.5 mb-2.5'}
+                ? 'mx-auto mb-1.5 w-10 h-8 rounded-[8px] bg-subtle flex items-center justify-center'
+                : 'rounded-[9px] border border-line bg-surface px-3 py-2.5 space-y-1 mb-2.5'}
             >
-              <div className="flex items-center gap-1.5 text-[12px] text-primary">
+              <div className="flex items-center gap-1.5 text-[13px] text-primary">
                 <span aria-hidden="true" className={sseDotClass} />
                 <span className={collapsed ? 'sr-only' : 'truncate'}>{sseLabel}</span>
               </div>
-              <div className={collapsed ? 'sr-only' : 'mono text-[11px] text-muted truncate'}>{remoteLabel}</div>
+              <div className={collapsed ? 'sr-only' : 'mono text-[12px] text-muted truncate'}>{remoteLabel}</div>
             </div>
 
             <div className={clsx('gap-1.5', collapsed ? 'flex flex-col items-center' : 'grid grid-cols-2')}>

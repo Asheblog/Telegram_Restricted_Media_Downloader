@@ -111,4 +111,19 @@ describe('AppShell sidebar collapse and footer layout', () => {
     renderShell();
     expect(screen.getByRole('main')).toHaveClass('pb-24', 'sm:px-4', 'sm:pt-4', 'lg:p-6');
   });
+
+  it('uses comfortable desktop sidebar typography and row spacing and switches cleanly to compact collapsed rail', () => {
+    renderShell();
+    const aside = screen.getByRole('complementary');
+    expect(aside).toHaveClass('w-[240px]');
+    const nav = within(aside).getByRole('navigation');
+    expect(nav).toHaveClass('gap-2');
+    const overviewBtn = within(aside).getByRole('button', { name: '工作台概览', current: 'page' });
+    expect(overviewBtn).toHaveClass('h-11', 'text-[15px]', 'gap-3');
+
+    fireEvent.click(within(aside).getByRole('button', { name: '折叠侧栏' }));
+    expect(aside).toHaveClass('w-[68px]');
+    const collapsedOverview = within(aside).getByRole('button', { name: '工作台概览', current: 'page' });
+    expect(collapsedOverview).toHaveClass('size-10');
+  });
 });
