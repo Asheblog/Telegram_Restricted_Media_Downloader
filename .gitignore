@@ -48,3 +48,7 @@ module/adapters/webui/dist/webui/
 .worktrees/
 .cursor/
 .test_tools/
+# 本地内部协作文档（不随源码提交）
+GLOSSARY.md
+GLOSSARY-MAP.md
+docs/agents/
