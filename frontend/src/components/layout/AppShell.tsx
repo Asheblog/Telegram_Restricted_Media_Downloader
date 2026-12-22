@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   LayoutDashboard,
   ArrowLeftRight,
@@ -67,17 +67,17 @@ export function AppShell({
   const { lang, toggleLang, t } = useI18n();
   const [collapsed, setCollapsed] = useState(readInitialCollapsed);
   const [moreOpen, setMoreOpen] = useState(false);
+  const sidebarId = useId();
+  const toggleLabel = t(collapsed ? 'sidebarExpand' : 'sidebarCollapse');
 
   function toggleCollapsed() {
-    setCollapsed((prev) => {
-      const next = !prev;
-      try {
-        localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+    } catch {
+      // The sidebar still works when storage is disabled.
+    }
   }
 
   const navItems: { key: NavWorkspace; view: ViewKey; label: string; icon: typeof LayoutDashboard; badge?: number; danger?: boolean }[] = [
@@ -100,10 +100,10 @@ export function AppShell({
     sseStatus === 'live'
       ? t('sseLive')
       : sseStatus === 'paused'
-        ? 'SSE 已暂停'
+        ? t('ssePaused')
         : sseStatus === 'reconnecting'
           ? t('sseConnecting')
-          : 'SSE 离线';
+          : t('sseOffline');
 
   const sseDotClass = clsx(
     'w-[7px] h-[7px] rounded-full shrink-0',
@@ -114,12 +114,24 @@ export function AppShell({
         : 'bg-muted',
   );
 
+  const remoteLabel = activeRemote ? `PikPak · ${activeRemote}` : t('selfHostedConsole');
+  const themeLabel = t(theme === 'dark' ? 'themeDark' : 'themeLight');
+  const ThemeIcon = theme === 'dark' ? Moon : Sun;
+  const languageName = lang === 'zh' ? '中文' : 'EN';
+  const languageAction = t('switchLanguage');
+  const utilityClass = clsx(
+    'inline-flex items-center justify-center gap-1.5 whitespace-nowrap motion-safe:transition-colors cursor-pointer text-[12px]',
+    collapsed ? 'size-9 rounded-[8px]' : 'h-8 rounded-[7px]',
+  );
+  const utilitySurfaceClass = 'border border-line bg-surface hover:bg-subtle text-secondary hover:text-primary';
+  const utilityIconClass = collapsed ? 'size-4' : 'size-3.5';
+
   return (
     <div className="min-h-screen flex bg-canvas text-primary">
       {/* Desktop Sidebar */}
       <aside
         className={clsx(
-          'hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-sidebar border-r border-line transition-[width,padding] duration-200',
+          'hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-sidebar border-r border-line motion-safe:transition-[width,padding] motion-safe:duration-200',
           collapsed ? 'w-[68px] p-2.5' : 'w-[232px] px-3 py-4',
         )}
       >
@@ -127,165 +139,139 @@ export function AppShell({
         <button
           type="button"
           onClick={toggleCollapsed}
-          aria-label={collapsed ? '展开侧栏' : '折叠侧栏'}
+          aria-label={toggleLabel}
+          aria-controls={sidebarId}
           aria-expanded={!collapsed}
-          title={collapsed ? '展开侧栏' : '折叠侧栏'}
-          className="absolute -right-3 top-[22px] z-20 w-6 h-6 rounded-full border border-line bg-surface shadow-sm flex items-center justify-center text-muted hover:text-primary hover:border-focus hover:bg-subtle transition-colors cursor-pointer"
+          title={toggleLabel}
+          className="absolute right-0 translate-x-1/2 top-[22px] z-20 size-[24px] rounded-full border border-line bg-surface shadow-sm flex items-center justify-center text-secondary hover:text-primary hover:border-focus hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-safe:transition-colors cursor-pointer"
         >
           <ChevronLeft
-            className={clsx('w-3.5 h-3.5 transition-transform duration-200', collapsed && 'rotate-180')}
+            aria-hidden="true"
+            className={clsx('size-[14px] motion-safe:transition-transform motion-safe:duration-200', collapsed && 'rotate-180')}
           />
         </button>
 
-        {/* Brand */}
-        <div className={clsx('flex items-center gap-2.5 pb-4 pt-1', collapsed ? 'justify-center px-0' : 'px-1.5')}>
-          <div className="w-8 h-8 rounded-[8px] bg-brand text-white flex items-center justify-center font-bold text-[15px] shrink-0">
-            T
+        <div id={sidebarId} className="flex flex-1 min-h-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain">
+          {/* Brand */}
+          <div className={clsx('flex items-center gap-2.5 pb-4 pt-1', collapsed ? 'justify-center px-0' : 'px-1.5')}>
+            <div className="w-8 h-8 rounded-[8px] bg-brand text-white flex items-center justify-center font-bold text-[15px] shrink-0">
+              T
+            </div>
+            {!collapsed && (
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold leading-tight truncate">{t('appTitle')}</div>
+                <div className="mono text-[11px] text-muted">v{version}</div>
+              </div>
+            )}
           </div>
+
           {!collapsed && (
-            <div className="min-w-0">
-              <div className="text-[13px] font-semibold leading-tight truncate">{t('appTitle')}</div>
-              <div className="mono text-[11px] text-muted">v{version}</div>
+            <div className="px-2 pt-2 pb-1.5 text-[11px] font-medium text-muted tracking-wide">
+              工作区
             </div>
           )}
-        </div>
 
-        {!collapsed && (
-          <div className="px-2 pt-2 pb-1.5 text-[11px] font-medium text-muted tracking-wide">
-            工作区
-          </div>
-        )}
-
-        <nav className="flex flex-col gap-1 flex-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = item.key === workspace;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                title={collapsed ? item.label : undefined}
-                onClick={() => onNavigate(item.view)}
-                className={clsx(
-                  'flex items-center gap-2.5 h-9 rounded-[8px] text-[13px] transition-colors cursor-pointer relative',
-                  collapsed ? 'w-9 mx-auto justify-center px-0' : 'w-full px-2.5',
-                  active
-                    ? 'bg-accent-soft text-accent font-medium'
-                    : 'text-secondary hover:bg-subtle hover:text-primary',
-                )}
-              >
-                <Icon className="w-4 h-4 shrink-0" />
-                {!collapsed && <span className="flex-1 text-left truncate">{item.label}</span>}
-                {!collapsed && item.badge !== undefined && item.badge > 0 && (
-                  <span
-                    className={clsx(
-                      'mono text-[11px] px-1.5 py-0.5 rounded-full leading-none',
-                      item.danger
-                        ? 'bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)]'
-                        : 'bg-subtle text-secondary',
-                    )}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-                {collapsed && item.badge !== undefined && item.badge > 0 && (
-                  <span
-                    aria-hidden="true"
-                    className={clsx(
-                      'absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full',
-                      item.danger
-                        ? 'bg-[var(--color-status-danger-text)]'
-                        : 'bg-accent',
-                    )}
-                  />
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Footer utility dock */}
-        <div className="mt-3 pt-3 border-t border-line-subtle">
-          {!collapsed ? (
-            <>
-              <div className="rounded-[8px] border border-line bg-surface px-2.5 py-2 space-y-0.5 mb-2.5">
-                <div className="flex items-center gap-1.5 text-[12px] text-primary">
-                  <span className={sseDotClass} />
-                  <span className="truncate">{sseLabel}</span>
-                </div>
-                <div className="mono text-[11px] text-muted truncate">
-                  {activeRemote ? `PikPak · ${activeRemote}` : 'TRMD 自托管控制台'}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
+          <nav className="flex flex-col gap-1 flex-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = item.key === workspace;
+              return (
                 <button
+                  key={item.key}
                   type="button"
-                  onClick={toggleTheme}
-                  title={theme === 'dark' ? t('themeDark') : t('themeLight')}
-                  className="h-8 rounded-[7px] border border-line bg-surface hover:bg-subtle text-[12px] text-secondary hover:text-primary inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  title={collapsed ? item.label : undefined}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => onNavigate(item.view)}
+                  className={clsx(
+                    'flex items-center gap-2.5 h-9 shrink-0 rounded-[8px] text-[13px] motion-safe:transition-colors cursor-pointer relative',
+                    collapsed ? 'w-9 mx-auto justify-center px-0' : 'w-full px-2.5',
+                    active
+                      ? 'bg-accent-soft text-accent font-medium'
+                      : 'text-secondary hover:bg-subtle hover:text-primary',
+                  )}
                 >
-                  {theme === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-                  <span>{theme === 'dark' ? t('themeDark') : t('themeLight')}</span>
+                  <Icon aria-hidden="true" className="w-4 h-4 shrink-0" />
+                  <span className={collapsed ? 'sr-only' : 'flex-1 text-left truncate'}>{item.label}</span>
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span
+                      className={collapsed ? 'sr-only' : clsx(
+                        'mono text-[11px] px-1.5 py-0.5 rounded-full leading-none',
+                        item.danger
+                          ? 'bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)]'
+                          : 'bg-subtle text-secondary',
+                      )}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                  {collapsed && item.badge !== undefined && item.badge > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={clsx(
+                        'absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full',
+                        item.danger
+                          ? 'bg-[var(--color-status-danger-text)]'
+                          : 'bg-accent',
+                      )}
+                    />
+                  )}
                 </button>
-                <button
-                  type="button"
-                  onClick={toggleLang}
-                  title="Language"
-                  className="h-8 rounded-[7px] border border-line bg-surface hover:bg-subtle text-[12px] text-secondary hover:text-primary inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <Languages className="w-3.5 h-3.5" />
-                  <span>{lang === 'zh' ? '中文' : 'EN'}</span>
-                </button>
-              </div>
+              );
+            })}
+          </nav>
 
-              <button
-                type="button"
-                onClick={onLogout}
-                title={t('logout')}
-                className="mt-1.5 w-full h-8 rounded-[7px] text-[12px] text-muted hover:bg-[var(--color-status-danger-bg)] hover:text-[var(--color-status-danger-text)] inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>{t('logout')}</span>
-              </button>
-            </>
-          ) : (
-            <div className="flex flex-col items-center gap-1.5">
-              <div
-                title={`${sseLabel}${activeRemote ? ` · PikPak ${activeRemote}` : ''}`}
-                className="w-9 h-7 rounded-[7px] bg-subtle flex items-center justify-center"
-              >
-                <span className={sseDotClass} />
+          {/* Footer utility dock */}
+          <div className="mt-3 pt-3 border-t border-line-subtle shrink-0">
+            <div
+              title={sseLabel + ' · ' + remoteLabel}
+              className={collapsed
+                ? 'mx-auto mb-1.5 w-9 h-7 rounded-[7px] bg-subtle flex items-center justify-center'
+                : 'rounded-[8px] border border-line bg-surface px-2.5 py-2 space-y-0.5 mb-2.5'}
+            >
+              <div className="flex items-center gap-1.5 text-[12px] text-primary">
+                <span aria-hidden="true" className={sseDotClass} />
+                <span className={collapsed ? 'sr-only' : 'truncate'}>{sseLabel}</span>
               </div>
+              <div className={collapsed ? 'sr-only' : 'mono text-[11px] text-muted truncate'}>{remoteLabel}</div>
+            </div>
+
+            <div className={clsx('gap-1.5', collapsed ? 'flex flex-col items-center' : 'grid grid-cols-2')}>
               <button
                 type="button"
                 onClick={toggleTheme}
-                aria-label={theme === 'dark' ? t('themeDark') : t('themeLight')}
-                title={theme === 'dark' ? t('themeDark') : t('themeLight')}
-                className="w-9 h-9 rounded-[8px] border border-line bg-surface hover:bg-subtle text-secondary hover:text-primary flex items-center justify-center transition-colors cursor-pointer"
+                aria-label={themeLabel}
+                title={themeLabel}
+                className={clsx(utilityClass, utilitySurfaceClass)}
               >
-                {theme === 'dark' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+                <ThemeIcon aria-hidden="true" className={utilityIconClass} />
+                {!collapsed && <span>{themeLabel}</span>}
               </button>
               <button
                 type="button"
                 onClick={toggleLang}
-                aria-label="Language"
-                title="Language"
-                className="w-9 h-9 rounded-[8px] border border-line bg-surface hover:bg-subtle text-secondary hover:text-primary flex items-center justify-center transition-colors cursor-pointer"
+                aria-label={collapsed ? languageAction : languageAction + ': ' + languageName}
+                title={languageAction}
+                className={clsx(utilityClass, utilitySurfaceClass)}
               >
-                <Languages className="w-4 h-4" />
+                <Languages aria-hidden="true" className={utilityIconClass} />
+                {!collapsed && <span>{languageName}</span>}
               </button>
               <button
                 type="button"
                 onClick={onLogout}
                 aria-label={t('logout')}
                 title={t('logout')}
-                className="w-9 h-9 rounded-[8px] text-muted hover:bg-[var(--color-status-danger-bg)] hover:text-[var(--color-status-danger-text)] flex items-center justify-center transition-colors cursor-pointer"
+                className={clsx(
+                  utilityClass,
+                  !collapsed && 'col-span-2',
+                  'text-secondary hover:bg-[var(--color-status-danger-bg)] hover:text-[var(--color-status-danger-text)]',
+                )}
               >
-                <LogOut className="w-4 h-4" />
+                <LogOut aria-hidden="true" className={utilityIconClass} />
+                {!collapsed && <span>{t('logout')}</span>}
               </button>
             </div>
-          )}
+          </div>
         </div>
       </aside>
 
