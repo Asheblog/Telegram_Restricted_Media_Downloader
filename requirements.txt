@@ -4,9 +4,20 @@ colorama==0.4.6 ; sys_platform == 'win32' \
     --hash=sha256:08695f5cb7ed6e0531a20572697297273c47b8cae5a63ffc6d6ed5c201be6e44 \
     --hash=sha256:4f1d9991f5acc0ca119f9d443620b77f9d6b33703e51011c16baf57afb285fc6
     # via qrcode
-kurigram==2.2.19 \
-    --hash=sha256:6d86a870834527e91c6308f8307796a985a437a39e8112e3bc7a649c6d1f7daa \
-    --hash=sha256:fa255cfc1aaa4b9be9ed3120af612a460a3e1c78d872b6090717ea77ca31dbf8
+kuricrypt==0.1.2 \
+    --hash=sha256:018049cc59dba9fd1cfb83c30cdd8c96642191741d862987fc33ccc29b59f2f2 \
+    --hash=sha256:1c3a4d14f21c2ab0e864b777be49ad3e3b1b5f79024892160ca816c838176d7a \
+    --hash=sha256:335a355df7e2fd5ff15185fc425e256dc6f8e6c6bbe862fd7f5acea63ad42b07 \
+    --hash=sha256:37ac2ae92ae98dfabe57bf3861591f1d428b6a8ad7b7a5e4635c0445c2fea643 \
+    --hash=sha256:7a39739e31aafa780485adfe0a01691f797142af479caeafab70e68f056e9f18 \
+    --hash=sha256:8eaa7d92559996d18f946b08b3b737f796d5350e6bdc424d1f1f5a6aaf907d8c \
+    --hash=sha256:9709b20264c25063548c6395ada11886b3da1bcc4dcbd12d5ee9f1a1d4d56b41 \
+    --hash=sha256:aaa74a8616a98b28f0055a7e03291d1582c05017cf6315417815777f0e3980e8 \
+    --hash=sha256:d5b334afd09ba0446871273326edc0dd2bcb3586d5ee21ac8ce3ed47ff87721a
+    # via telegram-restricted-media-downloader
+kurigram==2.2.28 \
+    --hash=sha256:d54c839d8d1c944f0df6683cfd1a5d02342eb080c4de96b10ca5cb3e67c1d77a \
+    --hash=sha256:edc7fbc8ac10a99d48c92bbf3d7f3902504511c94d013933e7c49e5134844719
     # via telegram-restricted-media-downloader
 markdown-it-py==4.2.0 \
     --hash=sha256:04a21681d6fbb623de53f6f364d352309d4094dd4194040a10fd51833e418d49 \
@@ -37,9 +48,9 @@ pyreadline3==3.5.6 \
     --hash=sha256:61e53218b99656091ddb077df9e71f25850e72e030b6183b39c9b7e6e4f4a9bf \
     --hash=sha256:8449b734232e42a5dcd74048e39b60db2839a4c38cf3ae2bf7707d58b5389c0d
     # via telegram-restricted-media-downloader
-pysocks==1.7.1 \
-    --hash=sha256:2725bd0a9925919b9b51739eea5f9e2bae91e83288108a9ad338b2e3a4435ee5 \
-    --hash=sha256:3f8804571ebe159c380ac6de37643bb4685970655d3bba243530d6558b799aa0
+python-socks==3.2.2 \
+    --hash=sha256:307cca18f0b464cdc48341578e521832c4878690a6f87b82dfad7bad7474b78f \
+    --hash=sha256:e0d464617bc24fb9511cf668ce67ea87efdcfec19d60ac149ad301065058f443
     # via kurigram
 pyyaml==6.0.3 \
     --hash=sha256:0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6 \
@@ -61,7 +72,4 @@ qrcode==8.2 \
 rich==14.2.0 \
     --hash=sha256:73ff50c7c0c1c77c8243079283f4edb376f0f6442433aecb8ce7e6d0b92d1fe4 \
     --hash=sha256:76bc51fe2e57d2b1be1f96c524b890b816e334ab4c1e45888799bfaab0021edd
-    # via telegram-restricted-media-downloader
-tgcrypto==1.2.5 \
-    --hash=sha256:9bc2cac6fb9a12ef5b08f3dd500174fe374d89b660cce981f57e3138559cb682
     # via telegram-restricted-media-downloader

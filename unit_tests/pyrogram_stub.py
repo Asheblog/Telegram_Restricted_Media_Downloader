@@ -114,7 +114,7 @@ def install_pyrogram_stub() -> None:
             'BadMsgNotification', 'FileReferenceEmpty', 'FileReferenceExpired',
             'FileReferenceInvalid', 'FilerefUpgradeNeeded', 'FloodWait', 'FloodPremiumWait',
             'InternalServerError', 'ServiceUnavailable', 'AuthBytesInvalid', 'RPCError',
-            'CDNFileHashMismatch', 'VolumeLocNotFound'
+            'CDNFileHashMismatch', 'VolumeLocNotFound', 'AuthTokenExpired'
     ):
         setattr(errors, name, type(name, (DummyError,), {}))
 

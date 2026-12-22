@@ -21,16 +21,32 @@ wheels = [
 ]
 
 [[package]]
+name = "kuricrypt"
+version = "0.1.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/c8/08/8447c19339a6f608d4fea646ff691521df4693d5005d974ce8ecc52606a1/kuricrypt-0.1.2.tar.gz", hash = "sha256:37ac2ae92ae98dfabe57bf3861591f1d428b6a8ad7b7a5e4635c0445c2fea643", size = 12337, upload-time = "2026-11-10T19:51:19.926Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f0/1f/0f9a45648bc2dddc30fb6488387c8c7f93d71c4ee7eb31f8ccaf463fe308/kuricrypt-0.1.2-cp313-cp313-macosx_10_12_x86_64.whl", hash = "sha256:018049cc59dba9fd1cfb83c30cdd8c96642191741d862987fc33ccc29b59f2f2", size = 239973, upload-time = "2026-11-10T19:50:53.338Z" },
+    { url = "https://files.pythonhosted.org/packages/71/8a/8a31173a1fc6b49df641f60c3f98f748e229067060e6e3ac54c3cb83ae70/kuricrypt-0.1.2-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:335a355df7e2fd5ff15185fc425e256dc6f8e6c6bbe862fd7f5acea63ad42b07", size = 203313, upload-time = "2026-11-10T19:50:54.596Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/24/9d0cbdf8816e3bea5a065251cabaa4da942e43a6fad9ec9bacc1ecf64352/kuricrypt-0.1.2-cp313-cp313-manylinux_2_28_aarch64.whl", hash = "sha256:d5b334afd09ba0446871273326edc0dd2bcb3586d5ee21ac8ce3ed47ff87721a", size = 236849, upload-time = "2026-11-10T19:50:55.661Z" },
+    { url = "https://files.pythonhosted.org/packages/1d/b0/16949fe29773d428688bf75adbecd6c0081586aefbb6fcd1a3500389bed2/kuricrypt-0.1.2-cp313-cp313-manylinux_2_28_x86_64.whl", hash = "sha256:7a39739e31aafa780485adfe0a01691f797142af479caeafab70e68f056e9f18", size = 244303, upload-time = "2026-11-10T19:50:56.786Z" },
+    { url = "https://files.pythonhosted.org/packages/bf/51/0ed0ac8805b26d6e3ff5cb790e1486ad73972d6beb74523e73965ebf8a8f/kuricrypt-0.1.2-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:8eaa7d92559996d18f946b08b3b737f796d5350e6bdc424d1f1f5a6aaf907d8c", size = 306266, upload-time = "2026-11-10T19:50:57.821Z" },
+    { url = "https://files.pythonhosted.org/packages/3f/18/2b4d240d525a0d4a7fd89cbf8605b6f88f30465dcc900ca473b2998926d0/kuricrypt-0.1.2-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:9709b20264c25063548c6395ada11886b3da1bcc4dcbd12d5ee9f1a1d4d56b41", size = 327807, upload-time = "2026-11-10T19:50:58.86Z" },
+    { url = "https://files.pythonhosted.org/packages/09/c7/10528840062f650687ee78b0bbcdb06622aba0076775af805f53974be0d9/kuricrypt-0.1.2-cp313-cp313-win_amd64.whl", hash = "sha256:aaa74a8616a98b28f0055a7e03291d1582c05017cf6315417815777f0e3980e8", size = 139988, upload-time = "2026-11-10T19:50:59.976Z" },
+    { url = "https://files.pythonhosted.org/packages/2d/33/9f5a9f119dfcd8e9ced38db17dc9568af27b75aecf78d15f40a9252142a1/kuricrypt-0.1.2-cp313-cp313-win_arm64.whl", hash = "sha256:1c3a4d14f21c2ab0e864b777be49ad3e3b1b5f79024892160ca816c838176d7a", size = 126668, upload-time = "2026-11-10T19:51:00.997Z" },
+]
+
+[[package]]
 name = "kurigram"
-version = "2.2.19"
+version = "2.2.28"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pyaes" },
-    { name = "pysocks" },
+    { name = "python-socks" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/aa/3c/0c5469b66ea5ad887d7b877b08113726e6d67ef622442c8dd7adbcf9e352/kurigram-2.2.19.tar.gz", hash = "sha256:6d86a870834527e91c6308f8307796a985a437a39e8112e3bc7a649c6d1f7daa", size = 557685, upload-time = "2026-02-20T09:36:08.844Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8b/93/966e1ab14e9fbf6917aa8fac96a1d445b39bd1b4f844c7ff5935d22e9308/kurigram-2.2.28.tar.gz", hash = "sha256:d54c839d8d1c944f0df6683cfd1a5d02342eb080c4de96b10ca5cb3e67c1d77a", size = 874976, upload-time = "2026-11-27T21:12:05.468Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8a/00/7b4354395f7adcbf862af968a989f45f690542c4f0b458dc4cc7c10d2a40/kurigram-2.2.19-py3-none-any.whl", hash = "sha256:fa255cfc1aaa4b9be9ed3120af612a460a3e1c78d872b6090717ea77ca31dbf8", size = 5494166, upload-time = "2026-02-20T09:36:07.095Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/19/925034af4dc301795e36f8a9d0a72a65330111b86294bbd729e96c234dd8/kurigram-2.2.28-py3-none-any.whl", hash = "sha256:edc7fbc8ac10a99d48c92bbf3d7f3902504511c94d013933e7c49e5134844719", size = 6601163, upload-time = "2026-11-27T21:12:03.435Z" },
 ]
 
 [[package]]
@@ -110,15 +126,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pysocks"
-version = "1.7.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/bd/11/293dd436aea955d45fc4e8a35b6ae7270f5b8e00b53cf6c024c83b657a11/PySocks-1.7.1.tar.gz", hash = "sha256:3f8804571ebe159c380ac6de37643bb4685970655d3bba243530d6558b799aa0", size = 284429, upload-time = "2019-09-20T02:07:35.714Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8d/59/b4572118e098ac8e46e399a1dd0f2d85403ce8bbaad9ec79373ed6badaf9/PySocks-1.7.1-py3-none-any.whl", hash = "sha256:2725bd0a9925919b9b51739eea5f9e2bae91e83288108a9ad338b2e3a4435ee5", size = 16725, upload-time = "2019-09-20T02:06:22.938Z" },
-]
-
-[[package]]
 name = "pytest"
 version = "9.1.1"
 source = { registry = "https://pypi.org/simple" }
@@ -132,6 +139,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/e4/47/b9efed96c114afcfa3c9d3fe98a76a1d14c74a9e266d397cf6eb64be5e01/pytest-9.1.1.tar.gz", hash = "sha256:1088fbde8f2b49d95a549a195707afa7a76a3ce9bcadc26b6d71f0ffda5fe313", size = 1636369, upload-time = "2026-06-19T10:58:32.857Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/24/25/1de2678b631f5a49215c6c96fff41ba892b0a34df68d6d80292b1b48aa7f/pytest-9.1.1-py3-none-any.whl", hash = "sha256:37a86b45efb9a47a61a36449063e8e18d0cab3161329fc099eb21783169c4f0c", size = 386536, upload-time = "2026-06-19T10:58:31.347Z" },
+]
+
+[[package]]
+name = "python-socks"
+version = "3.2.2"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/95/c6/4036f0b1bbcbd2bb863dbc82bc1b48c304553f070cc067cdeb797268af6c/python_socks-3.2.2.tar.gz", hash = "sha256:307cca18f0b464cdc48341578e521832c4878690a6f87b82dfad7bad7474b78f", size = 42017, upload-time = "2026-11-18T14:27:07.352Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/74/8a/992a5afb92ceec69d29b6b04016e5cad1b119cbe9284b2ffbf42cd4a748d/python_socks-3.2.2-py3-none-any.whl", hash = "sha256:e0d464617bc24fb9511cf668ce67ea87efdcfec19d60ac149ad301065058f443", size = 49613, upload-time = "2026-11-18T14:27:06.069Z" },
 ]
 
 [[package]]
@@ -207,6 +223,7 @@ name = "telegram-restricted-media-downloader"
 version = "0.2.275"
 source = { editable = "." }
 dependencies = [
+    { name = "kuricrypt" },
     { name = "kurigram" },
     { name = "pygments" },
     { name = "pymediainfo" },
@@ -214,7 +231,6 @@ dependencies = [
     { name = "pyyaml" },
     { name = "qrcode" },
     { name = "rich" },
-    { name = "tgcrypto" },
 ]
 
 [package.dev-dependencies]
@@ -225,14 +241,14 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "kurigram", specifier = "==2.2.19" },
+    { name = "kuricrypt", specifier = "==0.1.2" },
+    { name = "kurigram", specifier = "==2.2.28" },
     { name = "pygments", specifier = ">=2.19.2" },
     { name = "pymediainfo", specifier = "==7.0.1" },
     { name = "pyreadline3", specifier = ">=3.5.4" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "qrcode", specifier = ">=8.2" },
     { name = "rich", specifier = "==14.2.0" },
-    { name = "tgcrypto", specifier = ">=1.2.5" },
 ]
 
 [package.metadata.requires-dev]
@@ -240,9 +256,3 @@ dev = [
     { name = "pytest", specifier = ">=8.0" },
     { name = "ruff", specifier = ">=0.14" },
 ]
-
-[[package]]
-name = "tgcrypto"
-version = "1.2.5"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/33/59/7cf5ced989e3139a791d5452d58cb8994de589576b80f9267ba76d794f6c/TgCrypto-1.2.5.tar.gz", hash = "sha256:9bc2cac6fb9a12ef5b08f3dd500174fe374d89b660cce981f57e3138559cb682", size = 37280, upload-time = "2022-11-11T19:55:11.436Z" }

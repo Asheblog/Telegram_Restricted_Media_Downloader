@@ -518,6 +518,8 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
         is_current_dc = await self.storage.dc_id() == dc_id
 
         if not temporary and is_current_dc and not is_media:
+            if getattr(self, 'session', None) is None:
+                raise ConnectionError('Client is not connected')
             return self.session
 
         sessions = self.media_sessions if is_media else self.sessions
@@ -893,16 +895,31 @@ class TelegramRestrictedMediaDownloaderSession(Session):
         message = await self.msg_factory.create(data)
         msg_id = message.msg_id
 
+        # kurigram 2.2.27+ 的 _stop() 在清空 results 前会给等待者写入 exception 并唤醒，
+        # 必须持有局部引用，避免字典项被移除后丢失结果或异常。
+        pending_result = None
         if wait_response:
-            self.results[msg_id] = Result()
+            pending_result = Result()
+            self.results[msg_id] = pending_result
 
         log.debug('Sent: %s', message)
 
-        payload = await self.client.loop.run_in_executor(
+        current_salt_fn = getattr(self, '_current_salt', None)
+        salt = (
+            current_salt_fn(self.client.server_time)
+            if callable(current_salt_fn)
+            else self.salt
+        )
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = self.client.loop
+
+        payload = await loop.run_in_executor(
             self.connection.protocol.crypto_executor,
             mtproto.pack,
             message,
-            self.salt,
+            salt,
             self.session_id,
             self.auth_key,
             self.auth_key_id
@@ -910,17 +927,21 @@ class TelegramRestrictedMediaDownloaderSession(Session):
 
         try:
             await self.connection.send(payload)
+            if pending_result is not None:
+                try:
+                    await asyncio.wait_for(pending_result.event.wait(), timeout)
+                except asyncio.TimeoutError:
+                    pass
         except OSError as e:
-            self.results.pop(msg_id, None)
             raise e
+        finally:
+            self.results.pop(msg_id, None)
 
-        if wait_response:
-            try:
-                await asyncio.wait_for(self.results[msg_id].event.wait(), timeout)
-            except asyncio.TimeoutError:
-                pass
+        if pending_result is not None:
+            if getattr(pending_result, 'exception', None) is not None:
+                raise pending_result.exception
 
-            result = self.results.pop(msg_id, Result()).value
+            result = pending_result.value
 
             if result is None:
                 raise TimeoutError('请求超时')
@@ -950,7 +971,9 @@ class TelegramRestrictedMediaDownloaderSession(Session):
                 )
                 raise ConnectionError(f'BadMsgNotification code {e_code}: {BadMsgNotification(e_code)}')
             if isinstance(result, raw.types.BadServerSalt):
-                self.salt = result.new_server_salt
+                if not callable(current_salt_fn):
+                    self.salt = result.new_server_salt
                 return await self.send(data, wait_response, timeout)
 
             return result
+        return None
