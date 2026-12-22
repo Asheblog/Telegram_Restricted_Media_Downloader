@@ -101,6 +101,14 @@ class SettingsOperations:
             user_config.get("session_directory") or app.WORK_DIRECTORY
         )
         gc.save_config(global_config)
+        client = getattr(app, "client", None)
+        sync_limits = getattr(client, "set_concurrency_limits", None)
+        if callable(sync_limits):
+            sync_limits(
+                download=app.max_download_task,
+                upload=app.max_upload_task,
+                prefetch_chunks=getattr(gc, "download_prefetch_chunks", 4),
+            )
         self._download_upload_window().notify_limit_changed()
         guard = self._local_storage_guard()
         if guard:

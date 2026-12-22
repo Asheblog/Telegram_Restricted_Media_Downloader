@@ -288,6 +288,13 @@ export function SettingsPage() {
           <div className="hidden lg:block mt-3 rounded-[8px] bg-subtle p-3 space-y-1">
             <div className="text-[12px] font-medium text-primary">{t('settingsSensitiveTitle')}</div>
             <div className="text-[12px] text-muted leading-relaxed">{t('settingsSensitiveDesc')}</div>
+            {settingsQuery.data?.build_info && (
+              <div className="pt-2 mt-2 border-t border-line-subtle space-y-0.5 text-[11px] text-muted mono">
+                <div>{t('settingsBuildInfo')}: {settingsQuery.data.build_info.version}</div>
+                <div>{t('settingsBuildCommit')}: {settingsQuery.data.build_info.commit}</div>
+                <div>{t('settingsBuildTime')}: {settingsQuery.data.build_info.build_time}</div>
+              </div>
+            )}
           </div>
         </Card>
 
@@ -350,6 +357,7 @@ export function SettingsPage() {
                     ['user.max_tasks.upload', 'settingMaxUploadTasks'],
                     ['user.max_retries.download', 'settingMaxDownloadRetries'],
                     ['user.max_retries.upload', 'settingMaxUploadRetries'],
+                    ['global.transfer.download_prefetch_chunks', 'settingDownloadPrefetchChunks'],
                     ['global.transfer.item_stale_timeout_minutes', 'settingStaleTimeout'],
                     ['global.live_watch.comment_delay_minutes', 'settingCommentDelay'],
                     ['global.upload.pending_limit', 'settingPendingLimit'],

@@ -738,6 +738,7 @@ class GlobalConfig(BaseConfig):
         },
         "transfer": {
             "item_stale_timeout_minutes": 5,
+            "download_prefetch_chunks": 4,
         },
         "deep_link": {
             "bot_whitelist": [],
@@ -785,6 +786,7 @@ class GlobalConfig(BaseConfig):
         self.comment_delay_minutes: int = self.get_comment_delay_minutes()
         self.transfer: dict = self.config.get("transfer", self.default_transfer_nesting)
         self.item_stale_timeout_minutes: int = self.get_item_stale_timeout_minutes()
+        self.download_prefetch_chunks: int = self.get_download_prefetch_chunks()
         self.deep_link: dict = self.config.get(
             "deep_link", self.default_deep_link_nesting
         )
@@ -904,6 +906,22 @@ class GlobalConfig(BaseConfig):
         except (TypeError, ValueError, AttributeError):
             value = default_value
         return min(max(value, 1), 180)
+
+    def get_download_prefetch_chunks(self) -> int:
+        default_value = int(
+            self.default_transfer_nesting.get("download_prefetch_chunks", 4)
+        )
+        try:
+            value = int(
+                self.get_nesting_config(
+                    default_nesting=self.default_transfer_nesting,
+                    param="transfer",
+                    nesting_param="download_prefetch_chunks",
+                )
+            )
+        except (TypeError, ValueError, AttributeError):
+            value = default_value
+        return min(max(value, 1), 8)
 
     def get_deep_link_bot_whitelist(self) -> list:
         try:
@@ -1029,6 +1047,7 @@ class GlobalConfig(BaseConfig):
         self.comment_delay_minutes = self.get_comment_delay_minutes()
         self.transfer = self.config.get("transfer", self.default_transfer_nesting)
         self.item_stale_timeout_minutes = self.get_item_stale_timeout_minutes()
+        self.download_prefetch_chunks = self.get_download_prefetch_chunks()
         self.deep_link = self.config.get("deep_link", self.default_deep_link_nesting)
         self.deep_link_bot_whitelist = self.get_deep_link_bot_whitelist()
         self.deep_link_timeout_seconds = self.get_deep_link_timeout_seconds()

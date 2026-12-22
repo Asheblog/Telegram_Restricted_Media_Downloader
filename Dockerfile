@@ -11,13 +11,17 @@ FROM python:3.13.14-slim
 
 # 勿使用 RCLONE_* 名：rclone 会把该前缀环境变量映射为 CLI flag。
 ARG TRMD_RCLONE_RELEASE=1.74.4
+ARG TRMD_GIT_COMMIT=unknown
+ARG TRMD_BUILD_TIME=unknown
 
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     XDG_CONFIG_HOME=/app \
-    TERM=xterm-256color
+    TERM=xterm-256color \
+    TRMD_GIT_COMMIT=${TRMD_GIT_COMMIT} \
+    TRMD_BUILD_TIME=${TRMD_BUILD_TIME}
 
 # 安装系统依赖+固定版 rclone+Python 依赖，编译后清理，合并为一个 RUN 层以减小镜像体积。
 # requirements.txt 由 uv.lock 导出（uv export --no-dev --no-emit-project --frozen），勿手改。

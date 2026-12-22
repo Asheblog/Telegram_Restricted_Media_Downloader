@@ -87,3 +87,21 @@ def is_docker() -> bool:
         pass
 
     return False
+
+
+def get_build_metadata() -> dict:
+    """读取版本与 Docker 构建注入的 commit/build time（纯环境变量，零子进程）。"""
+    from module import __version__
+
+    commit = str(os.environ.get("TRMD_GIT_COMMIT") or "").strip()
+    build_time = str(os.environ.get("TRMD_BUILD_TIME") or "").strip()
+    short_commit = (
+        commit[:8]
+        if commit and commit.lower() not in ("unknown", "local")
+        else "unknown"
+    )
+    return {
+        "version": __version__,
+        "commit": short_commit,
+        "build_time": build_time or "unknown",
+    }

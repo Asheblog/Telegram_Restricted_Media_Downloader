@@ -460,6 +460,7 @@ export const DICT: Record<string, I18nEntry> = {
   settingMaxUploadTasks: { zh: '并发上传上限', en: 'Max concurrent uploads' },
   settingMaxDownloadRetries: { zh: '下载最大重试', en: 'Max download retries' },
   settingMaxUploadRetries: { zh: '上传最大重试', en: 'Max upload retries' },
+  settingDownloadPrefetchChunks: { zh: '下载分块预取窗口（1–8）', en: 'Download prefetch window (1–8)' },
   settingStaleTimeout: { zh: '条目无进展超时（分钟）', en: 'Item stall timeout (minutes)' },
   settingCommentDelay: { zh: '评论区默认延迟（分钟）', en: 'Default comment delay (minutes)' },
   settingPendingLimit: { zh: '待上传队列上限', en: 'Pending upload queue limit' },
@@ -530,6 +531,9 @@ export const DICT: Record<string, I18nEntry> = {
   settingsNoChanges: { zh: '没有需要保存的修改', en: 'No changes to save' },
   settingsBackupExportFailed: { zh: '导出监听备份失败', en: 'Failed to export watch backup' },
   settingsBackupImported: { zh: '监听转发备份已导入', en: 'Forward watch backup imported' },
+  settingsBuildInfo: { zh: '版本', en: 'Version' },
+  settingsBuildCommit: { zh: '提交', en: 'Commit' },
+  settingsBuildTime: { zh: '构建时间', en: 'Built at' },
 };
 
 export function formatMessage(

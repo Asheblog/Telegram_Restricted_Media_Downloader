@@ -256,6 +256,11 @@ export interface SettingsPayload {
   schema: Record<string, unknown>;
   settings_model?: Record<string, unknown>;
   version?: string;
+  build_info?: {
+    version: string;
+    commit: string;
+    build_time: string;
+  };
 }
 
 export interface SetupStatusResponse {

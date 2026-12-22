@@ -5,6 +5,7 @@ from http import HTTPStatus
 
 from module.adapters.webui.contracts import WebUiApiError, sanitize_settings
 from module.adapters.webui.view_model import WebUiViewModel
+from module.utils.runtime_support import get_build_metadata
 from module import __version__
 
 
@@ -24,6 +25,7 @@ def handle_get(handler, server, parsed) -> bool:
         'schema': schema,
         'settings_model': WebUiViewModel.settings_model(settings, schema),
         'version': __version__,
+        'build_info': get_build_metadata(),
     })
     return True
 
@@ -41,6 +43,7 @@ def handle_patch(handler, server, parsed) -> bool:
             'schema': schema,
             'settings_model': WebUiViewModel.settings_model(sanitized, schema),
             'version': __version__,
+            'build_info': get_build_metadata(),
         })
     except WebUiApiError:
         # 请求体本身的问题（非法 JSON / 非对象 / 超限）按原错误码上抛，

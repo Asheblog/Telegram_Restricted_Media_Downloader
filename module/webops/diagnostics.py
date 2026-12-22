@@ -161,6 +161,8 @@ class DiagnosticsOperations:
         export_root.mkdir(parents=True, exist_ok=True)
 
         system_logs_text = self.export_system_logs(today_only=False)
+        from module.utils.runtime_support import get_build_metadata
+
         zip_path = build_diagnostic_bundle(
             work_dir=export_root,
             version=__version__,
@@ -178,6 +180,7 @@ class DiagnosticsOperations:
             extra_meta={
                 "target_chat_id": target_chat,
                 "run_probe": run_probe,
+                "build_info": get_build_metadata(),
             },
         )
         return {

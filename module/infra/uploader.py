@@ -22,6 +22,7 @@ from pyrogram import raw, utils
 from pyrogram.errors import FloodWait, FloodPremiumWait
 from pyrogram.errors.exceptions import (
     FilePartMissing,
+    FilePartLengthInvalid,
     ChatAdminRequired,
     PhotoInvalidDimensions,
     PhotoSaveFileInvalid
@@ -78,7 +79,7 @@ class TelegramUploader:
         self.pb: ProgressBar = upload_context.pb
         self.is_premium: bool = bool(getattr(getattr(self.client, 'me', None), 'is_premium', False))
         self.current_task_num: int = 0
-        self.max_upload_task: int = self.app.max_upload_task
+        self._max_upload_task_override: int | None = None
         self.max_upload_retries: int = self.app.max_upload_retries
         self.upload_context = upload_context
         self.upload_queue: asyncio.Queue = asyncio.Queue()
@@ -91,6 +92,17 @@ class TelegramUploader:
             str(upload_context.my_id)
         )
         asyncio.create_task(self.send_media_worker())
+
+    @property
+    def max_upload_task(self) -> int:
+        override = getattr(self, '_max_upload_task_override', None)
+        if override is not None:
+            return max(1, int(override))
+        return max(1, int(getattr(self.app, 'max_upload_task', 1) or 1))
+
+    @max_upload_task.setter
+    def max_upload_task(self, value: int) -> None:
+        self._max_upload_task_override = max(1, int(value)) if value is not None else None
 
     @property
     def diagnostic(self):
@@ -749,6 +761,48 @@ class TelegramUploader:
                     await self.upload_file_part(upload_task, missing_part)
                 except (FloodWait, FloodPremiumWait) as flood_error:
                     await self.wait_for_telegram_flood(flood_error, upload_task, action='send media')
+                except FilePartLengthInvalid as e:
+                    file_part_missing_attempts += 1
+                    if file_part_missing_attempts > self.file_part_missing_repair_retries():
+                        raise
+                    file_id = self.client.rnd_id()
+                    upload_task.reset_upload(file_id=file_id)
+                    self.diagnostic.warning(
+                        f'[Upload Worker] SendMedia reported FILE_PART_LENGTH_INVALID; '
+                        f'resetting file_id and uploading all parts again '
+                        f'({file_part_missing_attempts}/{self.file_part_missing_repair_retries()}).'
+                    )
+                    for part_index in range(upload_task.file_total_parts):
+                        await self.upload_file_part(upload_task, part_index)
+                        upload_task.update_file_part(part_index)
+                    if upload_task.file_size > 10 * 1024 * 1024:
+                        file = raw.types.InputFileBig(
+                            id=upload_task.file_id,
+                            parts=upload_task.file_total_parts,
+                            name=os.path.basename(upload_task.file_path)
+                        )
+                    else:
+                        import hashlib as _hashlib
+                        md5_hash = _hashlib.md5()
+                        with open(upload_task.file_path, 'rb') as _f:
+                            for _chunk in iter(lambda: _f.read(8192), b''):
+                                md5_hash.update(_chunk)
+                        md5_sum = ''.join([hex(i)[2:].zfill(2) for i in md5_hash.digest()])
+                        file = raw.types.InputFile(
+                            id=upload_task.file_id,
+                            parts=upload_task.file_total_parts,
+                            name=os.path.basename(upload_task.file_path),
+                            md5_checksum=md5_sum
+                        )
+                    mime_type = self.client.guess_mime_type(upload_task.file_path) or get_mime_from_extension(upload_task.file_path)
+                    attributes = [raw.types.DocumentAttributeFilename(file_name=os.path.basename(upload_task.file_path))]
+                    media = await self.get_input_media_document(
+                        chat_id=chat_id,
+                        file=file,
+                        attributes=attributes,
+                        mime_type=mime_type,
+                    )
+                    _ = e
         except Exception as e:
             self.diagnostic.error(f'"[Upload Worker]发送单条消息失败,{_t(KeyWord.REASON)}:"{e}"', exc_info=True)
             upload_task.error_msg = str(e)
@@ -902,6 +956,18 @@ class TelegramUploader:
                     f'{file_id_attempt}/{self.max_upload_retries}.'
                 )
                 upload_task.rewind_after_missing_part(missing_part, next_file_id=self.client.rnd_id)
+            except FilePartLengthInvalid as e:
+                file_id_attempt += 1
+                missing_part_repairs = 0
+                if file_id_attempt > self.max_upload_retries:
+                    self.fail_upload_before_worker(upload_task, str(e), delete_file=False)
+                    return None
+                upload_task.reset_upload(file_id=self.client.rnd_id())
+                self.diagnostic.warning(
+                    f'Telegram reported FILE_PART_LENGTH_INVALID for "{file_path}"; '
+                    f'reset upload cache and retry with new file_id '
+                    f'{file_id_attempt}/{self.max_upload_retries}.'
+                )
             except (ChatAdminRequired, ChannelPrivate_400, ChannelPrivate_406) as e:
                 self.fail_upload_before_worker(upload_task, str(e), delete_file=False)
                 return None
@@ -987,7 +1053,7 @@ class TelegramUploader:
             self.current_task_num -= 1
             self.pb.progress.remove_task(task_id=task_id)
             self.event.set()
-            if isinstance(e, FilePartMissing):
+            if isinstance(e, (FilePartMissing, FilePartLengthInvalid)):
                 return
             self.diagnostic.info(e)
             upload_task.error_msg = str(e)

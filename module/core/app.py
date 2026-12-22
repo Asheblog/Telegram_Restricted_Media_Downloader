@@ -28,10 +28,11 @@ from module.utils.stdio import StatisticalTable
 
 
 class Application(UserConfig, StatisticalTable):
-    def __init__(self, client_factory=None):
+    def __init__(self, client_factory=None, download_prefetch_provider=None):
         UserConfig.__init__(self)
         StatisticalTable.__init__(self)
         self.client_factory = client_factory
+        self.download_prefetch_provider = download_prefetch_provider
         # Defer Client until Telegram API credentials exist (--web first-run).
         self.client = (
             self.build_client() if self.has_telegram_api_credentials() else None
@@ -81,7 +82,7 @@ class Application(UserConfig, StatisticalTable):
                 "client_factory is required to build the Telegram client."
             )
         os.makedirs(self.work_directory, exist_ok=True)
-        return self.client_factory(
+        client = self.client_factory(
             name=SOFTWARE_FULL_NAME.replace(" ", ""),
             api_id=self.api_id,
             api_hash=self.api_hash,
@@ -90,6 +91,13 @@ class Application(UserConfig, StatisticalTable):
             max_concurrent_transmissions=self.max_download_task,
             sleep_threshold=SLEEP_THRESHOLD,
         )
+        provider = getattr(self, "download_prefetch_provider", None)
+        if callable(provider) and hasattr(client, "download_prefetch_chunks"):
+            try:
+                client.download_prefetch_chunks = max(1, min(8, int(provider() or 4)))
+            except Exception:
+                pass
+        return client
 
     def rebuild_client(self) -> pyrogram.Client:
         """Recreate Client after First-run Setup / settings change credentials."""

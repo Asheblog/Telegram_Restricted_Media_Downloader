@@ -62,7 +62,8 @@ class TrmdCompositionRoot:
         self.event: asyncio.Event = asyncio.Event()
         self.queue: asyncio.Queue = asyncio.Queue()
         self.app: Application = Application(
-            client_factory=TelegramRestrictedMediaDownloaderClient
+            client_factory=TelegramRestrictedMediaDownloaderClient,
+            download_prefetch_provider=lambda: self.gc.download_prefetch_chunks,
         )
         self.download_upload_window = DynamicAsyncWindow(
             limit_provider=self._upload_pending_limit, minimum=1, maximum=5

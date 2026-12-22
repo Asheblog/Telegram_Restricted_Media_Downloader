@@ -66,6 +66,8 @@ class FileType:
     DOCUMENT = 'document'
     STICKER = 'sticker'
     AUDIO = 'audio'
+    PHOTO = 'photo'
+    CHAT_PHOTO = 'chat_photo'
 
     def __init__(self, value):
         self.value = value
@@ -81,6 +83,7 @@ def install_pyrogram_stub() -> None:
     pyrogram.__license__ = 'test'
     pyrogram.Client = type('Client', (Dummy,), {})
     pyrogram.filters = DummyFilters()
+    pyrogram.StopTransmission = type('StopTransmission', (Exception,), {})
 
     pyrogram_types = DummyModule('pyrogram.types')
     pyrogram_types.Message = type('Message', (Dummy,), {})
@@ -139,7 +142,7 @@ def install_pyrogram_stub() -> None:
     forbidden.ChatWriteForbidden = type('ChatWriteForbidden', (DummyError,), {})
     exceptions = DummyModule('pyrogram.errors.exceptions')
     for name in (
-            'FilePartMissing', 'ChatAdminRequired', 'PhotoInvalidDimensions',
+            'FilePartMissing', 'FilePartLengthInvalid', 'ChatAdminRequired', 'PhotoInvalidDimensions',
             'PhotoSaveFileInvalid', 'PhoneNumberInvalid'
     ):
         setattr(exceptions, name, type(name, (DummyError,), {}))

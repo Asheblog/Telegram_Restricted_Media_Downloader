@@ -324,6 +324,21 @@ class UploadTask:
         os.makedirs(os.path.dirname(self.upload_manager_path), exist_ok=True)
         self.save_json()
 
+    def reset_upload(self, file_id: int) -> None:
+        """丢弃历史分片缓存并换用新 file_id，用于 FILE_PART_LENGTH_INVALID 恢复。"""
+        old_manager_path = getattr(self, 'upload_manager_path', None)
+        if old_manager_path:
+            safe_delete(old_manager_path)
+        self.file_id = file_id
+        self.file_part = []
+        if getattr(self, 'chat_id', None):
+            self.upload_manager_path = os.path.join(
+                transfer_registry.directory_name or UploadTask.DIRECTORY_NAME,
+                f'{self.sha256}.json'
+            )
+            os.makedirs(os.path.dirname(self.upload_manager_path), exist_ok=True)
+            self.save_json()
+
     def rewind_after_missing_part(
             self,
             missing_part: int,

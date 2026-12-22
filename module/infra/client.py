@@ -6,6 +6,7 @@
 import asyncio
 import functools
 import inspect
+from collections import deque
 
 from datetime import datetime
 from hashlib import sha256
@@ -54,10 +55,51 @@ from module import (
     __version__
 )
 from module.core.enums import KeyWord
+from module.infra.semaphore import DynamicSemaphore
 from module.utils.language import _t
+
+DOWNLOAD_REQUEST_TIMEOUT: float = 60.0
 
 
 class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
+    download_prefetch_chunks: int = 4
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        limit = int(getattr(self, 'max_concurrent_transmissions', 1) or 1)
+        self.get_file_semaphore = DynamicSemaphore(limit)
+        self.save_file_semaphore = DynamicSemaphore(limit)
+
+    def _rebuild_loop_bound_state(self) -> None:
+        prev_download = getattr(getattr(self, 'get_file_semaphore', None), 'limit', None)
+        prev_upload = getattr(getattr(self, 'save_file_semaphore', None), 'limit', None)
+        super_rebuild = getattr(super(), '_rebuild_loop_bound_state', None)
+        if callable(super_rebuild):
+            super_rebuild()
+        fallback = int(getattr(self, 'max_concurrent_transmissions', 1) or 1)
+        self.get_file_semaphore = DynamicSemaphore(prev_download or fallback)
+        self.save_file_semaphore = DynamicSemaphore(prev_upload or fallback)
+
+    def set_concurrency_limits(
+            self,
+            download: Optional[int] = None,
+            upload: Optional[int] = None,
+            prefetch_chunks: Optional[int] = None,
+    ) -> None:
+        if download is not None:
+            value = max(1, int(download))
+            self.max_concurrent_transmissions = value
+            sem = getattr(self, 'get_file_semaphore', None)
+            if hasattr(sem, 'set_limit'):
+                sem.set_limit(value)
+        if upload is not None:
+            value = max(1, int(upload))
+            sem = getattr(self, 'save_file_semaphore', None)
+            if hasattr(sem, 'set_limit'):
+                sem.set_limit(value)
+        if prefetch_chunks is not None:
+            self.download_prefetch_chunks = max(1, min(8, int(prefetch_chunks)))
+
 
     async def authorize(self) -> pyrogram.types.User:
         console.print(
@@ -646,50 +688,73 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
             try:
                 session = await self.get_session(dc_id, is_media=True)
 
-                r = await session.invoke(
-                    raw.functions.upload.GetFile(
-                        location=location,
-                        offset=offset_bytes,
-                        limit=chunk_size
-                    ),
-                    sleep_threshold=30
-                )
+                async def fetch_part(part_offset: int):
+                    return await session.invoke(
+                        raw.functions.upload.GetFile(
+                            location=location,
+                            offset=part_offset,
+                            limit=chunk_size
+                        ),
+                        timeout=DOWNLOAD_REQUEST_TIMEOUT,
+                        sleep_threshold=30
+                    )
+
+                r = await fetch_part(offset_bytes)
 
                 if isinstance(r, raw.types.upload.File):
-                    while True:
-                        chunk = r.bytes
+                    prefetch = max(1, min(8, int(getattr(self, 'download_prefetch_chunks', 4) or 1)))
+                    prefetch_end = offset_bytes + total * chunk_size
+                    if file_size:
+                        prefetch_end = min(prefetch_end, file_size)
+                    next_offset = offset_bytes + chunk_size
+                    pending: deque = deque()
 
-                        yield chunk
+                    try:
+                        while True:
+                            chunk = r.bytes
+                            finished = len(chunk) < chunk_size or current + 1 >= total
 
-                        current += 1
-                        offset_bytes += chunk_size
+                            if not finished and prefetch > 1:
+                                while len(pending) < prefetch and next_offset < prefetch_end:
+                                    pending.append(asyncio.create_task(fetch_part(next_offset)))
+                                    next_offset += chunk_size
 
-                        if progress:
-                            func = functools.partial(
-                                progress,
-                                min(offset_bytes, file_size)
-                                if file_size != 0
-                                else offset_bytes,
-                                file_size,
-                                *progress_args
-                            )
+                            yield chunk
 
-                            if inspect.iscoroutinefunction(progress):
-                                await func()
+                            current += 1
+                            offset_bytes += chunk_size
+
+                            if progress:
+                                func = functools.partial(
+                                    progress,
+                                    min(offset_bytes, file_size)
+                                    if file_size != 0
+                                    else offset_bytes,
+                                    file_size,
+                                    *progress_args
+                                )
+
+                                if inspect.iscoroutinefunction(progress):
+                                    await func()
+                                else:
+                                    await self.loop.run_in_executor(self.executor, func)
+
+                            if finished:
+                                break
+
+                            if prefetch > 1:
+                                r = (
+                                    await pending.popleft()
+                                    if pending
+                                    else await fetch_part(offset_bytes)
+                                )
                             else:
-                                await self.loop.run_in_executor(self.executor, func)
-
-                        if len(chunk) < chunk_size or current >= total:
-                            break
-
-                        r = await session.invoke(
-                            raw.functions.upload.GetFile(
-                                location=location,
-                                offset=offset_bytes,
-                                limit=chunk_size
-                            ),
-                            sleep_threshold=30
-                        )
+                                r = await fetch_part(offset_bytes)
+                    finally:
+                        if pending:
+                            for task in pending:
+                                task.cancel()
+                            await asyncio.gather(*pending, return_exceptions=True)
 
                 elif isinstance(r, raw.types.upload.FileCdnRedirect):
 
@@ -702,7 +767,8 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
                                     file_token=r.file_token,
                                     offset=offset_bytes,
                                     limit=chunk_size
-                                )
+                                ),
+                                timeout=DOWNLOAD_REQUEST_TIMEOUT
                             )
 
                             if isinstance(r2, raw.types.upload.CdnFileReuploadNeeded):
@@ -776,6 +842,8 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
             except (FloodWait, FloodPremiumWait):
                 raise
             except FileReferenceExpired:
+                raise
+            except AuthBytesInvalid:
                 raise
             except Exception as e:
                 log.exception(e)
@@ -876,6 +944,11 @@ class TelegramRestrictedMediaDownloaderSession(Session):
                         f'[{attempt}/{retries}]由于"{str(e) or repr(e)}"导致无法调用"{query_name}",正在尝试重连。',
                         style='#FF4689'
                     )
+                    if not self.is_started.is_set():
+                        try:
+                            await asyncio.wait_for(self.is_started.wait(), self.WAIT_TIMEOUT)
+                        except asyncio.TimeoutError:
+                            pass
 
                     await asyncio.sleep(retry_delay)
 

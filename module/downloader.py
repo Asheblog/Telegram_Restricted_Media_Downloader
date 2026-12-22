@@ -1103,6 +1103,17 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
             skip_chunks: int = downloaded // chunk_size  # 计算要跳过的块数。
             f.seek(downloaded)
             stall_retries = 0
+
+            def _align_resume_position() -> int:
+                nonlocal downloaded, skip_chunks
+                aligned = (downloaded // chunk_size) * chunk_size
+                if aligned != downloaded:
+                    f.truncate(aligned)
+                    downloaded = aligned
+                skip_chunks = downloaded // chunk_size
+                f.seek(downloaded)
+                return skip_chunks
+
             while True:
                 stream = None
                 try:
@@ -1162,18 +1173,26 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
                             samples.pop(('download', int(item_id)), None)
                     if stall_retries > max_stall_retries:
                         break
-                    skip_chunks = downloaded // chunk_size
-                    f.seek(downloaded)
+                    _align_resume_position()
                     await asyncio.sleep(min(stall_retries, 5))
                 except FileReferenceExpired as e:
                     log.warning(
                         f'文件引用已过期,正在重新获取消息以刷新引用,{_t(KeyWord.REASON)}:"{e}"')
-                    chat_id = message.chat.id
-                    message_id = message.id
+                    chat_id = getattr(getattr(message, 'chat', None), 'id', None)
+                    message_id = getattr(message, 'id', None)
+                    if not chat_id or not message_id:
+                        log.error(f'文件引用过期且缺少源消息定位信息,无法刷新引用,{_t(KeyWord.REASON)}:"{e}"')
+                        break
                     try:
-                        message = await self.app.client.get_messages(chat_id=chat_id, message_ids=message_id)
-                        skip_chunks: int = downloaded // chunk_size
-                        f.seek(downloaded)
+                        refreshed = await self.app.client.get_messages(chat_id=chat_id, message_ids=message_id)
+                        if not refreshed or getattr(refreshed, 'empty', False) or getattr(refreshed, 'chat', None) is None:
+                            log.error(
+                                f'重新获取消息为空或消息已失效,无法刷新文件引用,'
+                                f'chat_id:{chat_id},message_id:{message_id}。'
+                            )
+                            break
+                        message = refreshed
+                        _align_resume_position()
                     except Exception as refresh_error:
                         log.error(f'重新获取消息失败,{_t(KeyWord.REASON)}:"{refresh_error}"')
                         break
@@ -1825,6 +1844,40 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
         await self.queue.join()
         await self.app.client.stop() if self.app.client.is_connected else None
 
+    def _safe_stop_clients(self) -> None:
+        """退出/异常时安全关闭已连接客户端，避免 session SQLite 留下锁文件。"""
+        clients = []
+        for attr in ('bot',):
+            obj = getattr(self, attr, None)
+            if obj is not None:
+                bot_client = getattr(obj, 'client', obj)
+                if bot_client is not None:
+                    clients.append(bot_client)
+        app = getattr(self, 'app', None)
+        app_client = getattr(app, 'client', None) if app is not None else None
+        if app_client is not None:
+            clients.append(app_client)
+
+        seen = set()
+        loop = getattr(self, 'loop', None)
+        for client in clients:
+            if id(client) in seen:
+                continue
+            seen.add(id(client))
+            is_connected = getattr(client, 'is_connected', False)
+            stop_fn = getattr(client, 'stop', None)
+            if not is_connected or not callable(stop_fn):
+                continue
+            try:
+                if loop is not None and not loop.is_closed() and not loop.is_running():
+                    loop.run_until_complete(asyncio.wait_for(stop_fn(), timeout=5.0))
+                elif loop is not None and loop.is_running():
+                    asyncio.run_coroutine_threadsafe(stop_fn(), loop).result(timeout=5.0)
+                else:
+                    asyncio.run(asyncio.wait_for(stop_fn(), timeout=5.0))
+            except Exception as e:
+                log.debug(f'关闭 Telegram 客户端时出错: {e}')
+
     def run(self) -> None:
         record_error: bool = False
         try:
@@ -1879,6 +1932,7 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
         finally:
             self.is_running = False
             self.pb.progress.stop()
+            self._safe_stop_clients()
             if not record_error:
                 self.app.print_link_table(
                     link_info=DownloadTask.LINK_INFO,
