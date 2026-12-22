@@ -66,9 +66,11 @@ describe('Select', () => {
     const defaultSelect = screen.getByLabelText('default-select');
     expect(defaultSelect).toHaveClass('w-full', 'h-[34px]', 'text-[13px]');
 
-    const compactSelect = screen.getByLabelText('compact-select');
+    const compactSelect = screen.getByRole('combobox', { name: 'compact-select' });
     expect(compactSelect).toHaveClass('w-auto', 'h-[28px]', 'text-[12px]');
     expect(compactSelect).not.toHaveClass('w-full');
     expect(compactSelect).not.toHaveClass('h-[34px]');
+    expect(compactSelect).not.toHaveClass('text-[13px]');
+    expect(compactSelect).not.toHaveAttribute('size');
   });
 });

@@ -314,7 +314,7 @@ export function AppShell({
         </header>
 
         {/* Page Content */}
-        <main className="flex-1 min-w-0 p-3.5 sm:p-4 lg:p-6 pb-24 lg:pb-6 max-w-[1600px] w-full mx-auto">
+        <main className="flex-1 min-w-0 px-3.5 pt-3.5 pb-24 sm:px-4 sm:pt-4 lg:p-6 max-w-[1600px] w-full mx-auto">
           {children}
         </main>
 

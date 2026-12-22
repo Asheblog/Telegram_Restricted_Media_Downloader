@@ -114,7 +114,7 @@ describe('WatchesPage event stream pagination', () => {
     mountWatches();
     fireEvent.click(await screen.findByText(WATCH.source_link));
 
-    expect(await screen.findByText('第 1 / 3 页 · 共 20 条')).toBeInTheDocument();
+    const summary = await screen.findByText('第 1 / 3 页 · 共 20 条');
     expect(eventCalls[0].searchParams.get('limit')).toBe('8');
     expect(eventCalls[0].searchParams.get('offset')).toBe('0');
     expect(screen.getByText('转发成功 #8')).toBeInTheDocument();
@@ -122,8 +122,11 @@ describe('WatchesPage event stream pagination', () => {
     const pageSizeSelect = screen.getByLabelText('每页显示条数');
     expect(pageSizeSelect).toHaveClass('w-auto', 'h-[28px]', 'text-[12px]');
     expect(pageSizeSelect).not.toHaveClass('w-full');
-    expect(pageSizeSelect.parentElement).toContainElement(screen.getByRole('button', { name: '上一页' }));
-    expect(pageSizeSelect.parentElement).toContainElement(screen.getByRole('button', { name: '下一页' }));
+    const controls = pageSizeSelect.parentElement;
+    expect(summary.nextElementSibling).toBe(controls);
+    expect(controls?.firstElementChild).toBe(pageSizeSelect);
+    expect(controls?.lastElementChild).toContainElement(screen.getByRole('button', { name: '上一页' }));
+    expect(controls?.lastElementChild).toContainElement(screen.getByRole('button', { name: '下一页' }));
 
     fireEvent.click(screen.getByRole('button', { name: '下一页' }));
     expect(await screen.findByText('转发成功 #9')).toBeInTheDocument();
@@ -225,7 +228,10 @@ describe('WatchesPage local inspector pagination', () => {
     await refreshDownloads(8);
     expect(await screen.findByText('下载任务 8')).toBeInTheDocument();
     await refreshDownloads(10);
-    expect(await screen.findByText('第 1 / 2 页 · 已加载 10 条')).toBeInTheDocument();
+    const summary = await screen.findByText('第 1 / 2 页 · 已加载 10 条');
+    expect(summary.parentElement).toHaveClass('flex', 'items-center');
+    expect(summary.nextElementSibling).toContainElement(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.queryByLabelText('每页显示条数')).not.toBeInTheDocument();
     expect(screen.queryByText('下载任务 9')).not.toBeInTheDocument();
     expect(events).toHaveLength(0);
   });

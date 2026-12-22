@@ -106,4 +106,9 @@ describe('AppShell sidebar collapse and footer layout', () => {
     expect(sidebar.getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('button', { name: 'Toggle theme' })).toBeInTheDocument();
   });
+
+  it('reserves bottom navigation space at the small breakpoint', () => {
+    renderShell();
+    expect(screen.getByRole('main')).toHaveClass('pb-24', 'sm:px-4', 'sm:pt-4', 'lg:p-6');
+  });
 });
