@@ -84,7 +84,7 @@ class TelegramUploader:
         self.upload_context = upload_context
         self.upload_queue: asyncio.Queue = asyncio.Queue()
         self.valid_link_cache = {}
-        self._save_file_lock: asyncio.Lock = asyncio.Lock()
+        self.app._upload_limit_notifier = self.notify_upload_limit_changed
         transfer_registry.notify = upload_context.done_notice
         transfer_registry.loop = upload_context.loop
         transfer_registry.directory_name = os.path.join(
@@ -103,6 +103,9 @@ class TelegramUploader:
     @max_upload_task.setter
     def max_upload_task(self, value: int) -> None:
         self._max_upload_task_override = max(1, int(value)) if value is not None else None
+
+    def notify_upload_limit_changed(self) -> None:
+        self.event.set()
 
     @property
     def diagnostic(self):
@@ -150,7 +153,7 @@ class TelegramUploader:
     async def upload_file_part(self, upload_task: UploadTask, file_part: int) -> None:
         while True:
             try:
-                async with self._save_file_lock:
+                async with self.client.save_file_semaphore:
                     await self._invoke_upload_file_part(upload_task, file_part)
                 return
             except (FloodWait, FloodPremiumWait) as flood_error:
@@ -221,6 +224,7 @@ class TelegramUploader:
     def _skip_upload_task(self, upload_task: UploadTask, error_message: str, delete_file: bool = False) -> None:
         upload_task.error_msg = error_message
         upload_task._suppress_notice = True
+        upload_task.awaiting_send = False
         upload_task.status = UploadStatus.FAILURE
         self.release_transfer_local_storage(upload_task)
         upload_task.release_window()
@@ -250,6 +254,7 @@ class TelegramUploader:
             registry.pop(int(task_id), None)
 
     def _pause_upload_task(self, upload_task: UploadTask) -> None:
+        upload_task.awaiting_send = False
         upload_task.release_window()
         meta = getattr(upload_task, 'transfer_meta', {}) or {}
         item_id = meta.get('item_id')
@@ -365,6 +370,96 @@ class TelegramUploader:
             release()
             meta['local_storage_release'] = None
 
+    def _build_input_file(self, upload_task: UploadTask):
+        path = upload_task.file_path
+        if upload_task.file_size > 10 * 1024 * 1024:
+            return raw.types.InputFileBig(
+                id=upload_task.file_id,
+                parts=upload_task.file_total_parts,
+                name=os.path.basename(path)
+            )
+        md5_hash = hashlib.md5()
+        with open(path, 'rb') as f:
+            for chunk in iter(lambda: f.read(8192), b''):
+                md5_hash.update(chunk)
+        md5_sum = ''.join([hex(i)[2:].zfill(2) for i in md5_hash.digest()])
+        return raw.types.InputFile(
+            id=upload_task.file_id,
+            parts=upload_task.file_total_parts,
+            name=os.path.basename(path),
+            md5_checksum=md5_sum
+        )
+
+    def _describe_upload_media(self, upload_task: UploadTask) -> dict:
+        file_path = upload_task.file_path
+        mime_type = self.client.guess_mime_type(file_path) or get_mime_from_extension(file_path)
+        file_name = split_path(file_path).get('file_name', 'file')
+        force_document = upload_task.transfer_meta.get('target_profile') == 'pikpak'
+        if not force_document and file_path.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.webp')):
+            return {
+                'kind': 'photo',
+                'spoiler': False,
+                'file_path': file_path,
+                'file_name': file_name,
+                'mime_type': mime_type,
+            }
+        attributes = [raw.types.DocumentAttributeFilename(file_name=file_name)]
+        if not force_document and file_path.lower().endswith(('.mp4', '.mov', '.avi', '.mkv')):
+            video_meta: Union[dict, None] = self.get_video_info(file_path)
+            if video_meta:
+                attributes.append(raw.types.DocumentAttributeVideo(
+                    supports_streaming=True,
+                    duration=video_meta.get('duration'),
+                    w=video_meta.get('width'),
+                    h=video_meta.get('height')
+                ))
+                self.diagnostic.info(f'视频"{file_path}"将以原本格式进行上传。')
+            else:
+                p = f'[视频]:"{file_path}"获取视频元数据失败,回退为文档格式进行上传。'
+                self.diagnostic.info(p)
+                self.diagnostic.console_log(p, style='#FF4689')
+        return {'kind': 'document', 'attributes': attributes, 'mime_type': mime_type}
+
+    async def _create_input_media(self, chat_id, upload_task: UploadTask, file):
+        spec = getattr(upload_task, '_upload_media', None)
+        if spec is None:
+            spec = self._describe_upload_media(upload_task)
+            upload_task._upload_media = spec
+        if spec['kind'] == 'photo':
+            try:
+                spoiler = spec.get('spoiler', False)
+                uploaded = await self.client.invoke(
+                    raw.functions.messages.UploadMedia(
+                        peer=await self.client.resolve_peer(chat_id),
+                        media=raw.types.InputMediaUploadedPhoto(file=file, spoiler=spoiler)
+                    )
+                )
+                return raw.types.InputMediaPhoto(
+                    id=raw.types.InputPhoto(
+                        id=uploaded.photo.id,
+                        access_hash=uploaded.photo.access_hash,
+                        file_reference=uploaded.photo.file_reference
+                    ),
+                    spoiler=spoiler
+                )
+            except (PhotoInvalidDimensions, PhotoSaveFileInvalid) as e:
+                obj = '尺寸' if isinstance(e, PhotoInvalidDimensions) else '大小'
+                p = f'[图片]:"{spec["file_path"]}"因来自Telegram的{obj}限制,回退为文档格式进行上传,{_t(KeyWord.REASON)}:"{e}"'
+                self.diagnostic.info(p)
+                self.diagnostic.console_log(p, style='#FF4689')
+                spec = {
+                    'kind': 'document',
+                    'attributes': [raw.types.DocumentAttributeFilename(file_name=spec['file_name'])],
+                    'mime_type': spec['mime_type'],
+                }
+                upload_task._upload_media = spec
+        return await self.get_input_media_document(
+            chat_id=chat_id,
+            file=file,
+            attributes=spec['attributes'],
+            mime_type=spec['mime_type']
+        )
+
     def fail_upload_before_worker(self, upload_task: UploadTask, error_message: str, delete_file: bool = True) -> None:
         upload_task.error_msg = error_message
         upload_task.status = UploadStatus.FAILURE
@@ -430,297 +525,129 @@ class TelegramUploader:
         if len(upload_task.file_part) != file_total_parts:
             raise Exception(f'分片上传不完整:{len(upload_task.file_part)}/{file_total_parts}')
 
-        is_big = file_size > 10 * 1024 * 1024
-        if is_big:
-            file = raw.types.InputFileBig(
-                id=file_id,
-                parts=file_total_parts,
-                name=os.path.basename(path)
-            )
-        else:
-            md5_hash = hashlib.md5()
-            with open(path, 'rb') as f:
-                for chunk in iter(lambda: f.read(8192), b''):
-                    md5_hash.update(chunk)
-            md5_sum = ''.join([hex(i)[2:].zfill(2) for i in md5_hash.digest()])
+        file = self._build_input_file(upload_task)
+        return await self._create_input_media(chat_id, upload_task, file)
 
-            file = raw.types.InputFile(
-                id=file_id,
-                parts=file_total_parts,
-                name=os.path.basename(path),
-                md5_checksum=md5_sum
-            )
-
-        file_path: Union[str, None] = getattr(file, 'name', '')
-        if not file_path:
-            file_path = str(path) if isinstance(path, str) else ''
-
-        mime_type = self.client.guess_mime_type(file_path) or get_mime_from_extension(file_path)
-        file_name = split_path(file_path).get('file_name', 'file')
-        force_document = upload_task.transfer_meta.get('target_profile') == 'pikpak'
-
-        if not force_document and file_path.lower().endswith(('.jpg', '.jpeg', '.png', '.gif', '.webp')):
-            try:
-                media = raw.types.InputMediaUploadedPhoto(
-                    file=file,
-                    spoiler=False
-                )
-                media = await self.client.invoke(
-                    raw.functions.messages.UploadMedia(
-                        peer=await self.client.resolve_peer(chat_id),
-                        media=media
-                    )
-                )
-                media = raw.types.InputMediaPhoto(
-                    id=raw.types.InputPhoto(
-                        id=media.photo.id,
-                        access_hash=media.photo.access_hash,
-                        file_reference=media.photo.file_reference
-                    ),
-                    spoiler=False
-                )
-            except (PhotoInvalidDimensions, PhotoSaveFileInvalid) as e:
-                obj: str = ''
-                if isinstance(e, PhotoInvalidDimensions):
-                    obj: str = '尺寸'
-                elif isinstance(e, PhotoSaveFileInvalid):
-                    obj: str = '大小'
-                p = f'[图片]:"{file_path}"因来自Telegram的{obj}限制,回退为文档格式进行上传,{_t(KeyWord.REASON)}:"{e}"'
-                self.diagnostic.info(p)
-                self.diagnostic.console_log(p, style='#FF4689')
-                attributes = [raw.types.DocumentAttributeFilename(file_name=file_name)]
-                media = await self.get_input_media_document(
-                    chat_id=chat_id,
-                    file=file,
-                    attributes=attributes,
-                    mime_type=mime_type
-                )
-        else:
-            attributes = [raw.types.DocumentAttributeFilename(file_name=file_name)]
-            if not force_document and file_path.lower().endswith(('.mp4', '.mov', '.avi', '.mkv')):
-                video_meta: Union[dict, None] = self.get_video_info(path)
-                if video_meta:
-                    attributes.append(raw.types.DocumentAttributeVideo(
-                        supports_streaming=True,
-                        duration=video_meta.get('duration'),
-                        w=video_meta.get('width'),
-                        h=video_meta.get('height')
-                    ))
-                    self.diagnostic.info(f'视频"{file_path}"将以原本格式进行上传。')
-                else:
-                    p = f'[视频]:"{file_path}"获取视频元数据失败,回退为文档格式进行上传。'
-                    self.diagnostic.info(p)
-                    self.diagnostic.console_log(p, style='#FF4689')
-            media = await self.get_input_media_document(
-                chat_id=chat_id,
-                file=file,
-                attributes=attributes,
-                mime_type=mime_type
-            )
-        self.upload_queue.put_nowait((media, upload_task))
+    @staticmethod
+    def _upload_album_key(task: UploadTask) -> tuple:
+        meta = task.transfer_meta
+        return task.chat_id, meta.get('source_chat_id'), meta.get('media_group_id'), meta.get('task_id')
 
     async def send_media_worker(self):
-        # 在函数内部使用本地缓存。
-        media_group_cache = {}  # media_group_id -> {message_id: media, ...}
-        media_group_poll_tasks = {}  # media_group_id -> polling_task
-
+        albums = {}
         while self.upload_context.is_running or self.upload_context.is_bot_running or getattr(self.upload_context, 'web_ui', None):
+            media, upload_task = await self.upload_queue.get()
             try:
-                media, upload_task = await self.upload_queue.get()
-
                 if not self._should_continue_upload_task(upload_task):
                     self._pause_upload_task(upload_task)
                     continue
-
-                self.diagnostic.info(
-                    f'[Upload Worker]获取到上传任务,'
-                    f'chat_id={upload_task.chat_id}, '
-                    f'is_media_group={upload_task.is_media_group}, '
-                    f'message_id={upload_task.message_id}'
-                )
-
                 if upload_task.is_media_group and upload_task.send_as_media_group:
                     try:
                         media_group = await upload_task.get_media_group()
-                        if not media_group:
-                            self.diagnostic.info(f'[Upload Worker]警告:media_group为空。')
+                    except Exception as error:
+                        self.diagnostic.warning(f'[Upload Worker]获取媒体组失败，改为单条发送: {error}')
+                    else:
+                        key = self._upload_album_key(upload_task)
+                        if media_group and key[2] is not None:
+                            item = raw.types.InputSingleMedia(media=media, random_id=self.client.rnd_id(), message='')
+                            first = key not in albums
+                            members = albums.setdefault(key, {})
+                            members[upload_task.message_id] = (item, upload_task)
+                            if first:
+                                asyncio.create_task(self.send_media_group(key, media_group, albums))
                             continue
-
-                        media_group_id = media_group[0].media_group_id
-                        if not media_group_id:
-                            self.diagnostic.info(f'[Upload Worker]警告:media_group_id为空。')
-                            # 如果不是媒体组，则作为单条消息发送。
-                            await self.send_media(media, upload_task)
-                            continue
-
-                        chat_id = upload_task.chat_id
-                        message_id = upload_task.message_id
-
-                        if media_group_id not in media_group_cache:
-                            # 使用字典来存储，键为message_id，值为InputSingleMedia。
-                            media_group_cache[media_group_id] = {}
-
-                        # 以message_id为键存储。
-                        media_group_cache[media_group_id][message_id] = raw.types.InputSingleMedia(
-                            media=media,
-                            random_id=self.client.rnd_id(),
-                            **await utils.parse_text_entities(
-                                self.client,
-                                text='',
-                                parse_mode=None,
-                                entities=None
-                            )
-                        )
-                        prompt = f'[媒体组]:"{media_group_id}"已收集{len(media_group_cache[media_group_id])}个媒体,等待所有媒体上传完成。'
-                        self.diagnostic.console_log(
-                            f'{_t(KeyWord.UPLOAD_TASK)}{prompt}')
-                        upload_task.prompt = prompt
-
-                        # 如果该媒体组还没有轮询任务，启动一个。
-                        if media_group_id not in media_group_poll_tasks:
-                            # 获取media_group中所有需要上传的message_id。
-                            message_ids = {m.id for m in media_group}
-                            poll_task = asyncio.create_task(
-                                self.send_media_group(
-                                    chat_id=chat_id,
-                                    media_group=media_group,
-                                    media_group_id=media_group_id,
-                                    message_ids=message_ids,
-                                    media_group_cache=media_group_cache,
-                                    media_group_poll_tasks=media_group_poll_tasks)
-                            )
-                            media_group_poll_tasks[media_group_id] = poll_task
-                            self.diagnostic.info(
-                                f'[Upload Worker]启动媒体组"{media_group_id}"的轮询任务,预期{len(message_ids)}个文件。')
-
-                    except Exception as e:
-                        self.diagnostic.info(f'[Upload Worker]处理媒体组时出错,回退到单条发送,{_t(KeyWord.REASON)}:"{e}"')
-                        # 出错时回退到单条发送。
-                        await self.send_media(media, upload_task)
-
-                else:
-                    await self.send_media(media, upload_task)
-
-            except Exception as e:
-                self.diagnostic.error(f'[Upload Worker]错误,{_t(KeyWord.REASON)}:"{e}"', exc_info=True)
+                await self.send_media(media, upload_task)
+            except Exception as error:
+                self.diagnostic.error(f'[Upload Worker]发送失败: {error}', exc_info=True)
+                self._finish_send(upload_task, error)
             finally:
+                upload_task.awaiting_send = False
                 self.upload_queue.task_done()
 
-    async def send_media_group(
-            self,
-            chat_id: int,
-            media_group: list,
-            media_group_id: int,
-            message_ids: set,
-            media_group_cache: dict,
-            media_group_poll_tasks: dict
-    ):
+    async def send_media_group(self, key: tuple, media_group: list, albums: dict):
+        chat_id, _, media_group_id, _ = key
+        members = albums[key]
+        message_ids = {message.id for message in media_group}
+        ordered = []
         try:
             while self.upload_context.is_running or self.upload_context.is_bot_running or getattr(self.upload_context, 'web_ui', None):
-                await asyncio.sleep(1)  # 每1秒检查一次。
+                await asyncio.sleep(1)
+                if any(
+                    task.send_as_media_group
+                    and task.message_id in message_ids
+                    and self._upload_album_key(task) == key
+                    and (task.awaiting_send or task.status in (UploadStatus.PENDING, UploadStatus.UPLOADING))
+                    and self._should_continue_upload_task(task)
+                    for task in UploadTask.TASKS
+                ):
+                    continue
+                ordered = [members[message.id] for message in media_group if message.id in members]
+                break
+            if not ordered:
+                return
+            del albums[key]
 
-                # 检查两个条件：
-                # 1. 所有需要上传的文件都已创建UploadTask（没有文件还在下载中）。
-                # 2. 没有待处理的媒体组任务。
-                created_count = UploadTask.get_media_group_task_count(message_ids)
-                no_pending = not UploadTask.has_pending_media_group_tasks()
-                collected_count = len(media_group_cache.get(media_group_id, {}))
+            parts_repairs = length_repairs = 0
+            max_repairs = self.file_part_missing_repair_retries()
+            while True:
+                if not all(self._should_continue_upload_task(task) for _, task in ordered):
+                    for _, task in ordered:
+                        self._pause_upload_task(task)
+                    return
+                try:
+                    await self.client.invoke(raw.functions.messages.SendMultiMedia(
+                        peer=await self.client.resolve_peer(chat_id),
+                        multi_media=[item for item, _ in ordered]
+                    ), sleep_threshold=60)
+                    break
+                except FilePartMissing as error:
+                    parts_repairs += 1
+                    if parts_repairs > max_repairs:
+                        raise
+                    missing_part = self.file_part_missing_value(error)
+                    for _, task in ordered:
+                        if missing_part < task.file_total_parts:
+                            await self.upload_file_part(task, missing_part)
+                except FilePartLengthInvalid:
+                    length_repairs += 1
+                    if length_repairs > max_repairs:
+                        raise
+                    for item, task in ordered:
+                        item.media = await self._reupload_for_send(task)
+                except (FloodWait, FloodPremiumWait) as error:
+                    await self.wait_for_telegram_flood(error, ordered[0][1], action='send media group')
+        except Exception as error:
+            self.diagnostic.error(f'[Upload Worker]发送媒体组 "{media_group_id}" 失败: {error}', exc_info=True)
+            for _, task in ordered:
+                self._finish_send(task, error)
+        else:
+            for _, task in ordered:
+                self._finish_send(task)
+            self.valid_link_cache = {k: v for k, v in self.valid_link_cache.items() if v != chat_id}
+        finally:
+            if albums.get(key) is members:
+                del albums[key]
 
-                self.diagnostic.debug(
-                    f'[Upload Worker]发送媒体组"{media_group_id}"创建的任务数:{created_count},当前是否有任务:{not no_pending},媒体组收集的媒体数:{collected_count}。')
-                if created_count == collected_count and no_pending:
-                    # 所有需要上传的文件都已创建且没有待处理任务，发送已收集的媒体。
-                    if media_group_id in media_group_cache:
-                        # 按照原始message_id的顺序排序。
-                        sorted_media_group = []
-                        for message in media_group:
-                            msg_id = message.id
-                            # 只发送在message_ids中的（用户选择的范围）。
-                            if msg_id in message_ids and msg_id in media_group_cache[media_group_id]:
-                                sorted_media_group.append(media_group_cache[media_group_id][msg_id])
+    async def _reupload_for_send(self, task: UploadTask):
+        task.reset_upload(file_id=self.client.rnd_id())
+        for part in range(task.file_total_parts):
+            await self.upload_file_part(task, part)
+            task.update_file_part(part)
+        return await self._create_input_media(task.chat_id, task, self._build_input_file(task))
 
-                        if sorted_media_group:
-                            self.diagnostic.info(
-                                f'[Upload Worker]发送媒体组"{media_group_id}",包含{len(sorted_media_group)}个媒体（共预期{len(message_ids)}个）。')
-                            try:
-                                file_part_missing_attempts = 0
-                                while True:
-                                    try:
-                                        await self.client.invoke(
-                                            raw.functions.messages.SendMultiMedia(
-                                                peer=await self.client.resolve_peer(chat_id),
-                                                multi_media=sorted_media_group
-                                            ),
-                                            sleep_threshold=60
-                                        )
-                                        break
-                                    except FilePartMissing as e:
-                                        file_part_missing_attempts += 1
-                                        missing_part = self.file_part_missing_value(e)
-                                        if file_part_missing_attempts > self.file_part_missing_repair_retries():
-                                            raise
-                                        self.diagnostic.warning(
-                                            f'[Upload Worker] SendMultiMedia reported FILE_PART_X_MISSING part {missing_part}; '
-                                            f're-uploading part for group "{media_group_id}" '
-                                            f'({file_part_missing_attempts}/{self.file_part_missing_repair_retries()}).'
-                                        )
-                                        for task in UploadTask.TASKS:
-                                            if task.message_id in message_ids and task.status in (UploadStatus.SUCCESS, UploadStatus.UPLOADING):
-                                                await self.upload_file_part(task, missing_part)
-                                    except (FloodWait, FloodPremiumWait) as flood_error:
-                                        group_task = next(
-                                            (
-                                                task for task in UploadTask.TASKS
-                                                if task.message_id in message_ids and task.status == UploadStatus.SUCCESS
-                                            ),
-                                            None
-                                        )
-                                        if group_task:
-                                            await self.wait_for_telegram_flood(
-                                                flood_error,
-                                                group_task,
-                                                action='send media group'
-                                            )
-                                        else:
-                                            await asyncio.sleep(max(0, int(getattr(flood_error, 'value', 0) or 0)))
-                                prompt = f'[媒体组]:"{media_group_id}"上传完成,包含{len(sorted_media_group)}个媒体。'
-                                self.diagnostic.console_log(f'{_t(KeyWord.UPLOAD_TASK)}{prompt}')
-                                # 将已发送的媒体组任务状态更新为SENT。
-                                for task in UploadTask.TASKS:
-                                    if task.message_id in message_ids and task.status == UploadStatus.SUCCESS:
-                                        task.status = UploadStatus.SENT
-                                        self.notify_transfer_status(task)
-                                self.valid_link_cache = {k: v for k, v in self.valid_link_cache.items() if v != chat_id}
-                            except Exception as send_error:
-                                self.diagnostic.error(f'[Upload Worker]发送媒体组失败,{_t(KeyWord.REASON)}:"{send_error}"',
-                                          exc_info=True)
-                        else:
-                            self.diagnostic.warning(f'[Upload Worker]发送媒体组"{media_group_id}"没有可发送的媒体。')
-
-                    # 清理缓存和轮询任务。
-                    if media_group_id in media_group_cache:
-                        del media_group_cache[media_group_id]
-                    if media_group_id in media_group_poll_tasks:
-                        del media_group_poll_tasks[media_group_id]
-                    break  # 轮询结束。
-                else:
-                    # 还有文件在下载中或还在上传，继续等待。
-                    if created_count < len(message_ids):
-                        self.diagnostic.debug(
-                            f'[Upload Worker]发送媒体组"{media_group_id}"已创建{created_count}/{len(message_ids)}个任务，等待下载...')
-        except asyncio.CancelledError:
-            self.diagnostic.info(f'[Upload Worker]发送媒体组"{media_group_id}"轮询任务被取消。')
-            if media_group_id in media_group_poll_tasks:
-                del media_group_poll_tasks[media_group_id]
-        except Exception as e:
-            self.diagnostic.error(
-                f'[Upload Worker]发送媒体组"{media_group_id}"轮询任务出错,{_t(KeyWord.REASON)}:"{e}"',
-                exc_info=True
-            )
-            if media_group_id in media_group_cache:
-                del media_group_cache[media_group_id]
-            if media_group_id in media_group_poll_tasks:
-                del media_group_poll_tasks[media_group_id]
+    def _finish_send(self, task: UploadTask, error: Exception | None = None) -> None:
+        if error is None:
+            cache_path = getattr(task, 'upload_manager_path', None)
+            if cache_path:
+                safe_delete(cache_path)
+            if not task.with_delete or safe_delete(task.file_path):
+                self.release_transfer_local_storage(task)
+            task.status = UploadStatus.SENT
+        else:
+            task.error_msg = str(error)
+            task.status = UploadStatus.FAILURE
+            self.release_transfer_local_storage(task)
+        self.notify_transfer_status(task)
 
     async def send_media(
             self,
@@ -729,7 +656,6 @@ class TelegramUploader:
     ):
         """发送单条媒体消息，遇到 FilePartMissing 时重传缺失分片后重试。"""
         chat_id = upload_task.chat_id
-        file_id = upload_task.file_id
         file_part_missing_attempts = 0
         try:
             while True:
@@ -765,52 +691,17 @@ class TelegramUploader:
                     file_part_missing_attempts += 1
                     if file_part_missing_attempts > self.file_part_missing_repair_retries():
                         raise
-                    file_id = self.client.rnd_id()
-                    upload_task.reset_upload(file_id=file_id)
                     self.diagnostic.warning(
                         f'[Upload Worker] SendMedia reported FILE_PART_LENGTH_INVALID; '
                         f'resetting file_id and uploading all parts again '
                         f'({file_part_missing_attempts}/{self.file_part_missing_repair_retries()}).'
                     )
-                    for part_index in range(upload_task.file_total_parts):
-                        await self.upload_file_part(upload_task, part_index)
-                        upload_task.update_file_part(part_index)
-                    if upload_task.file_size > 10 * 1024 * 1024:
-                        file = raw.types.InputFileBig(
-                            id=upload_task.file_id,
-                            parts=upload_task.file_total_parts,
-                            name=os.path.basename(upload_task.file_path)
-                        )
-                    else:
-                        import hashlib as _hashlib
-                        md5_hash = _hashlib.md5()
-                        with open(upload_task.file_path, 'rb') as _f:
-                            for _chunk in iter(lambda: _f.read(8192), b''):
-                                md5_hash.update(_chunk)
-                        md5_sum = ''.join([hex(i)[2:].zfill(2) for i in md5_hash.digest()])
-                        file = raw.types.InputFile(
-                            id=upload_task.file_id,
-                            parts=upload_task.file_total_parts,
-                            name=os.path.basename(upload_task.file_path),
-                            md5_checksum=md5_sum
-                        )
-                    mime_type = self.client.guess_mime_type(upload_task.file_path) or get_mime_from_extension(upload_task.file_path)
-                    attributes = [raw.types.DocumentAttributeFilename(file_name=os.path.basename(upload_task.file_path))]
-                    media = await self.get_input_media_document(
-                        chat_id=chat_id,
-                        file=file,
-                        attributes=attributes,
-                        mime_type=mime_type,
-                    )
-                    _ = e
+                    media = await self._reupload_for_send(upload_task)
         except Exception as e:
             self.diagnostic.error(f'"[Upload Worker]发送单条消息失败,{_t(KeyWord.REASON)}:"{e}"', exc_info=True)
-            upload_task.error_msg = str(e)
-            upload_task.status = UploadStatus.FAILURE
-            self.notify_transfer_status(upload_task)
+            self._finish_send(upload_task, e)
             return
-        upload_task.status = UploadStatus.SENT
-        self.notify_transfer_status(upload_task)
+        self._finish_send(upload_task)
         self.valid_link_cache = {k: v for k, v in self.valid_link_cache.items() if v != chat_id}
         self.diagnostic.info(f'[Upload Worker]单条消息发送完成,{_t(KeyWord.CHANNEL)}:"{chat_id}"')
 
@@ -1041,7 +932,7 @@ class TelegramUploader:
             _future
     ):
         try:
-            _ = _future.result()
+            media = _future.result()
         except asyncio.CancelledError:
             self.current_task_num -= 1
             self.pb.progress.remove_task(task_id=task_id)
@@ -1061,19 +952,13 @@ class TelegramUploader:
             self.release_transfer_local_storage(upload_task)
             self.notify_transfer_status(upload_task)
             return
-        file_path: str = upload_task.file_path
         self.current_task_num -= 1
         self.pb.progress.remove_task(task_id=task_id)
-        if not safe_delete(os.path.join(transfer_registry.directory_name or UploadTask.DIRECTORY_NAME, f'{upload_task.sha256}.json')):
-            self.diagnostic.warning(f'无法删除"{os.path.basename(file_path)}"的上传缓存管理文件。')
-        else:
-            self.diagnostic.info(f'成功删除"{os.path.basename(file_path)}"的上传缓存管理文件。')
         self.event.set()
-        deleted_transfer_file = safe_delete(file_path) if upload_task.with_delete else True
-        if deleted_transfer_file:
-            self.release_transfer_local_storage(upload_task)
         upload_task.release_window()
         upload_task.status = UploadStatus.SUCCESS
+        upload_task.awaiting_send = True
+        self.upload_queue.put_nowait((media, upload_task))
         self.notify_transfer_status(upload_task)
         MetaData.print_current_task_num(
             prompt=_t(KeyWord.CURRENT_UPLOAD_TASK),
@@ -1108,6 +993,8 @@ class TelegramUploader:
                     'item_id': item_id,
                     'target_profile': with_upload.get('target_profile'),
                     'source_link': with_upload.get('source_link'),
+                    'source_chat_id': with_upload.get('source_chat_id'),
+                    'media_group_id': with_upload.get('media_group_id'),
                     'source_folder': with_upload.get('source_folder'),
                     'file_name': with_upload.get('file_name') or os.path.basename(file_path),
                     'bot_progress': with_upload.get('bot_progress'),

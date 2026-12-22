@@ -63,6 +63,7 @@ from module.adapters.bot.bot import (
     CallbackData
 )
 from module.core.enums import DownloadStatus, LinkType, KeyWord, BotButton, BotMessage, DownloadType, SaveDirectoryPrefix
+from module.core.media_types import resolve_message_media_dtype
 from module.utils.language import _t
 from module.utils.path_tool import is_file_duplicate, safe_delete, get_file_size, compare_file_size, safe_replace, validate_title
 from module.adapters.pikpak.integration import PikpakIntegrationManager
@@ -1338,8 +1339,11 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
                     await self.__add_task(chat_id, link_type, link, _message, retry, with_upload, diy_download_type)
         else:
             _task = None
-            valid_dtype: str = next((_ for _ in DownloadType() if getattr(message, _, None)), None)  # 判断该链接是否为有支持的类型。
-            download_type: list = diy_download_type if diy_download_type else self.app.download_type
+            download_type = self.app.download_type if diy_download_type is None else diy_download_type
+            if getattr(message, 'live_photo', None) is not None:
+                valid_dtype = resolve_message_media_dtype(message, dict.fromkeys(download_type, True))
+            else:
+                valid_dtype = next((dtype for dtype in DownloadType() if getattr(message, dtype, None)), None)
             if valid_dtype in download_type:
                 # 如果是匹配到的消息类型就创建任务。
                 console.log(
@@ -1580,7 +1584,8 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
             diy_download_type: Optional[list] = None
     ) -> dict:
         retry = retry if retry else {'id': -1, 'count': 0}
-        diy_download_type = [_ for _ in DownloadType()] if with_upload else diy_download_type
+        if with_upload and diy_download_type is None:
+            diy_download_type = list(DownloadType())
         try:
             if isinstance(message_ids, pyrogram.types.Message):
                 chat_id = message_ids.chat.id
@@ -1859,12 +1864,9 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
     def _safe_stop_clients(self) -> None:
         """退出/异常时安全关闭已连接客户端，避免 session SQLite 留下锁文件。"""
         clients = []
-        for attr in ('bot',):
-            obj = getattr(self, attr, None)
-            if obj is not None:
-                bot_client = getattr(obj, 'client', obj)
-                if bot_client is not None:
-                    clients.append(bot_client)
+        bot = getattr(self, 'bot', None)
+        if bot is not None and bot.bot is not None:
+            clients.append(bot.bot)
         app = getattr(self, 'app', None)
         app_client = getattr(app, 'client', None) if app is not None else None
         if app_client is not None:

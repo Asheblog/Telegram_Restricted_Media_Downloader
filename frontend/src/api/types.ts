@@ -289,7 +289,6 @@ export interface AuthStatusResponse {
   code_type?: string;
   error?: string | null;
   user?: string | null;
-  qr_url?: string;
   qr_image?: string;
   auth_mode?: 'phone' | 'qr' | string;
   qr_expires_at?: number | null;

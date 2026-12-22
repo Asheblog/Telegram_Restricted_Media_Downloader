@@ -294,7 +294,7 @@ export function SetupWizard({ status }: { status: SetupStatusResponse }) {
                 </span>
                 <h2 className="text-[18px] font-bold mt-2 text-primary">Telegram 账号登录</h2>
                 <p className="text-[12px] text-secondary mt-1">
-                  使用 Telegram 绑定手机号完成 WebUI 会话授权。
+                  用 Telegram 扫码或使用绑定的手机号登录。
                 </p>
               </div>
               {authState.hint && <p className="text-[12px] text-secondary">{authState.hint}</p>}

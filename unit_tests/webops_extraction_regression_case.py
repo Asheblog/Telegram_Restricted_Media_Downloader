@@ -137,9 +137,11 @@ class _ChannelDownloadScene:
         self.facade = _build_facade()
         self.facade.transfer_store = TransferStore(directory=tmpdir)
         self.created_links = []
+        self.download_types = []
 
         async def _create_download_task(**kwargs):
             self.created_links.append(kwargs.get("message_ids"))
+            self.download_types.append(kwargs["diy_download_type"])
             return {"status": "ok"}
 
         # 必须在首次 _ensure_operation_applicator() 之前覆盖，组装时才拿得到替身。
@@ -284,11 +286,12 @@ def scenario_form_selection_replaces_global_allowlist(tmpdir):
         scene.set_global_media(_media_only(video=True, photo=True, text=True))
         links = scene.apply(
             {"download_type": ["photo"]},
-            [_message(1, photo=object()), _message(2, video=object())],
+            [_message(1, photo=object(), live_photo=object()), _message(2, video=object())],
         )
         assert links == ["https://t.me/c/1/1"], (
             "表单 download_type 没有整表覆盖全局白名单（override 被丢弃）: %r" % (links,)
         )
+        assert scene.download_types == [["photo"]], scene.download_types
     finally:
         scene.close()
 
@@ -310,12 +313,13 @@ def scenario_operation_queue_entrypoint_honors_override(tmpdir):
 def scenario_missing_form_selection_inherits_global_allowlist(tmpdir):
     scene = _ChannelDownloadScene(tmpdir)
     try:
-        scene.set_global_media(_media_only(photo=True, text=True))
+        scene.set_global_media(_media_only(live_photo=True, text=True))
         links = scene.apply(
             {},
-            [_message(3, photo=object()), _message(4, video=object())],
+            [_message(3, photo=object(), live_photo=object()), _message(4, video=object())],
         )
         assert links == ["https://t.me/c/1/3"], links
+        assert scene.download_types == [["live_photo"]], scene.download_types
     finally:
         scene.close()
 

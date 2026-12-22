@@ -20,6 +20,7 @@ from typing import Callable
 from module import log
 from module.core.enums import DownloadType, KeyWord, UploadStatus
 from module.core.filter import Filter
+from module.core.media_types import DOWNLOAD_MEDIA_TYPES, MEDIA_TYPES, download_types_for_media_filter
 from module.domain.archive_naming.source_folders import normalize_archive_title_source
 from module.domain.transfer_state.models import UploadTask
 from module.persistence.transfer_store import TransferStatus, TransferStore
@@ -208,8 +209,6 @@ class WebOperationApplicator:
         # 表单里给了下载类型就整表覆盖媒体白名单，否则继承全局允许列表。
         media_types_override = None
         if payload.get("download_type") is not None:
-            from module.core.media_types import DOWNLOAD_MEDIA_TYPES, MEDIA_TYPES
-
             media_types_override = {t: False for t in MEDIA_TYPES}
             for dtype in DOWNLOAD_MEDIA_TYPES:
                 media_types_override[dtype] = bool(download_type.get(dtype))
@@ -220,6 +219,7 @@ class WebOperationApplicator:
         runtime_filter = self._runtime_message_filter(media_types_override)
         if runtime_filter is None:
             runtime_filter = Filter({"media_types": download_type})
+        queue_types = download_types_for_media_filter(runtime_filter.media_types)
 
         def _media_ok(item) -> bool:
             if hasattr(runtime_filter, "should_pass_media_type"):
@@ -251,5 +251,5 @@ class WebOperationApplicator:
             await self._create_download_task(
                 message_ids=link,
                 single_link=True,
-                diy_download_type=[_ for _ in DownloadType()],
+                diy_download_type=queue_types,
             )

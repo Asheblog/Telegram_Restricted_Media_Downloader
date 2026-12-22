@@ -44,6 +44,7 @@ from module.core.enums import (
     BotButton,
     DownloadType,
 )
+from module.core.media_types import download_types_for_media_filter
 from module.core.topic_filter import message_matches_topic_filter
 from module.utils.telegram_links import extract_info_from_link
 from module.utils.language import _t
@@ -554,6 +555,7 @@ class LiveTransferService:
             archive_title_source: str = 'auto',
     ):
         title_source = normalize_archive_title_source(archive_title_source)
+        runtime_filter = None
         try:
             if trace_id is None:
                 trace_id, _, _ = self._message_chain_context(message, watch_id)
@@ -895,20 +897,25 @@ class LiveTransferService:
                 target_link=target_link,
                 source_message_id=message_id
             )
+            download_types = (
+                download_types_for_media_filter(runtime_filter.media_types)
+                if runtime_filter is not None else list(DownloadType())
+            )
             if isinstance(message, pyrogram.types.Message):
                 await self.create_download_task(
                     message_ids=message,
                     retry=None,
                     single_link=True,
                     with_upload=upload_meta,
-                    diy_download_type=[_ for _ in DownloadType()]
+                    diy_download_type=download_types,
                 )
             elif link and self.last_client and self.last_message:
                 self.last_message.text = f'/download {link}?single'
                 await self.get_download_link_from_bot(
                     client=self.last_client,
                     message=self.last_message,
-                    with_upload=upload_meta
+                    with_upload=upload_meta,
+                    diy_download_type=download_types,
                 )
             elif link:
                 await self.create_download_task(
@@ -916,7 +923,7 @@ class LiveTransferService:
                     retry=None,
                     single_link=True,
                     with_upload=upload_meta,
-                    diy_download_type=[_ for _ in DownloadType()]
+                    diy_download_type=download_types,
                 )
             p = f'{_t(KeyWord.DOWNLOAD_AND_UPLOAD_TASK)}{_t(KeyWord.CHANNEL)}:"{target_chat_id}",{_t(KeyWord.LINK)}:"{link}"。'
             console.log(p, style='#FF4689')
@@ -1084,11 +1091,16 @@ class LiveTransferService:
         try:
             origin_chat_id = str(getattr(getattr(message, 'chat', None), 'id', ''))
             watch_manager = self._watch_manager()
-            watch_id = (
-                watch_manager._download_chat_watch_id.get(origin_chat_id)
-                if watch_manager is not None
-                else None
-            )
+            watch_topics = watch_manager.download_watch_topics(origin_chat_id) if watch_manager else {}
+            watch_id = next((
+                candidate for candidate, link_topic_id in watch_topics.items()
+                if message_matches_topic_filter(
+                    message, link_topic_id=link_topic_id, topic_ids=self._watch_topic_ids(candidate),
+                )
+            ), None)
+            topic_rejected = bool(watch_topics) and watch_id is None
+            if topic_rejected and len(watch_topics) == 1:
+                watch_id = next(iter(watch_topics))
             trace_id, _, message_id = self._message_chain_context(message, watch_id)
             self._log_system_chain(
                 category='watch',
@@ -1100,8 +1112,7 @@ class LiveTransferService:
                 source_message_id=message_id,
                 details={'source_link': getattr(message, 'link', None)}
             )
-            watch_topic_ids = self._watch_topic_ids(watch_id)
-            if watch_topic_ids and not message_matches_topic_filter(message, topic_ids=watch_topic_ids):
+            if topic_rejected:
                 log.info(f'监听下载:消息话题不在过滤范围内,跳过。message_id={getattr(message, "id", "?")}')
                 self._log_system_chain(
                     category='watch',
@@ -1111,7 +1122,7 @@ class LiveTransferService:
                     watch_id=watch_id,
                     source_chat_id=origin_chat_id,
                     source_message_id=message_id,
-                    details={'topic_ids': watch_topic_ids}
+                    details={'watch_ids': list(watch_topics)}
                 )
                 if watch_id:
                     self._record_watch_event(
@@ -1153,7 +1164,14 @@ class LiveTransferService:
                 source_message_id=message_id,
                 details={'source_link': getattr(message, 'link', None)}
             )
-            await self.create_download_task(message_ids=message.link, single_link=True)
+            await self.create_download_task(
+                message_ids=message.link,
+                single_link=True,
+                diy_download_type=(
+                    download_types_for_media_filter(runtime_filter.media_types)
+                    if media_types_override is not None else None
+                ),
+            )
             # Archive Title Source / Archive By Author are persisted on download
             # watches for parity with forward watches, but this local-download path
             # does not nest under Source Post Archive Path (same as archive_by_author).

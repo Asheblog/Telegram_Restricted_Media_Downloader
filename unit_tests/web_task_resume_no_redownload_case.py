@@ -146,6 +146,7 @@ class WebTaskResumeNoRedownloadCase(unittest.TestCase):
 
                 host = SimpleNamespace(
                     transfer_store=store,
+                    gc=SimpleNamespace(message_filter={}),
                     build_transfer_upload_meta=lambda **kwargs: {
                         'task_id': task_id,
                         'link': 'https://t.me/pikpak_bot',

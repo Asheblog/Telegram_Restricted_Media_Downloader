@@ -21,7 +21,8 @@ from pyrogram.errors.exceptions.not_acceptable_406 import (
 )
 
 from module import log
-from module.core.enums import DownloadStatus, DownloadType
+from module.core.enums import DownloadStatus
+from module.core.media_types import download_types_for_media_filter, resolve_allowed_media_types
 from module.core.topic_filter import message_matches_topic_filter, parse_topic_ids
 from module.transfer.pikpak_rules import message_has_pikpak_ingestible_media
 from module.domain.archive_naming.source_folders import archive_source_folder, archive_source_folder_for_messages, media_group_post_message_id, normalize_archive_title_source
@@ -35,6 +36,7 @@ from module.transfer.deep_link import (
 )
 from module.persistence.transfer_store import TransferStatus
 from module.infra.uploader import TelegramUploader
+from module.utils.telegram_links import extract_info_from_link
 from module.utils.util import get_message_by_link, iter_discussion_reply_messages
 
 
@@ -512,6 +514,38 @@ class WebTransferRunner:
                 message = await self._resolve_method('get_web_transfer_single_message')(source_link)
                 if not message:
                     raise RuntimeError('Failed to load transfer message.')
+                if not message_matches_topic_filter(
+                    message,
+                    link_topic_id=link_topic_id,
+                    topic_ids=task_topic_ids,
+                ):
+                    skip_fn = getattr(host, 'skip_transfer_item_for_media_type', None)
+                    if callable(skip_fn):
+                        skip_fn(
+                            task=task,
+                            message=message,
+                            source_link=source_link,
+                            origin_chat_id=origin_chat_id,
+                            reject_reason='消息话题不在过滤范围内',
+                            range_message_id=getattr(message, 'id', None),
+                        )
+                    else:
+                        self._ensure_range_message_accounted(
+                            host, task, task_id, getattr(message, 'id', None), origin_chat_id,
+                            reason='消息话题不在过滤范围内',
+                        )
+                    host.transfer_store.add_event(
+                        task_id,
+                        'Single-message transfer assigned. Fallback downloads: 0.'
+                    )
+                    host.transfer_store.refresh_task_counts(
+                        task_id,
+                        expected_total=single_expected,
+                        assignment_completed=True
+                    )
+                    if await self.settle_web_task_pause_request(task_id):
+                        return
+                    return
                 completed_message_ids = host.transfer_store.completed_source_message_ids(task_id)
                 message_id = getattr(message, 'id', None)
                 fallback_count = 0
@@ -741,12 +775,14 @@ class WebTransferRunner:
             with_upload['source_folder'] = source_folder
         if item_id is not None:
             with_upload['item_id'] = int(item_id)
+        global_filter = getattr(host.gc, 'message_filter', None) or {}
+        allowed_types = resolve_allowed_media_types(global_filter.get('media_types'), task.get('media_types'))
         task_result = await host.create_download_task(
             message_ids=message_ids,
             retry=None,
             single_link=True,
             with_upload=with_upload,
-            diy_download_type=[_ for _ in DownloadType()]
+            diy_download_type=download_types_for_media_filter(allowed_types)
         )
         if task_result.get('status') == DownloadStatus.FAILURE:
             error = task_result.get('e_code') or {}
@@ -799,9 +835,36 @@ class WebTransferRunner:
             range_message_id: Optional[int] = None,
             source_folder: Optional[str] = None,
             archive_post_message=None,
+            apply_topic_filter: bool = True,
     ) -> bool:
         host = self._host
         message_id = getattr(message, 'id', None)
+        if apply_topic_filter:
+            try:
+                link_topic_id = extract_info_from_link(source_link).topic_id
+            except Exception:
+                link_topic_id = None
+            if not message_matches_topic_filter(
+                message,
+                link_topic_id=link_topic_id,
+                topic_ids=parse_topic_ids(task.get('topic_ids')),
+            ):
+                skip_fn = getattr(host, 'skip_transfer_item_for_media_type', None)
+                if callable(skip_fn):
+                    skip_fn(
+                        task=task,
+                        message=message,
+                        source_link=source_link,
+                        origin_chat_id=origin_chat_id,
+                        reject_reason='消息话题不在过滤范围内',
+                        range_message_id=range_message_id,
+                    )
+                else:
+                    self._ensure_range_message_accounted(
+                        host, task, int(task.get('id')), message_id, origin_chat_id,
+                        reason='消息话题不在过滤范围内',
+                    )
+                return False
         if getattr(message, 'empty', False):
             host.skip_empty_transfer_source_message(
                 task=task,
@@ -1518,6 +1581,7 @@ class WebTransferRunner:
                     range_message_id=source_message_id,
                     source_folder=post_archive_folder,
                     archive_post_message=parent_message,
+                    apply_topic_filter=False,
                 )
                 fallback_count += 1 if used_fallback else 0
         except (ValueError, AttributeError, MsgIdInvalid) as e:

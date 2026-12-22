@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from unit_tests.pyrogram_stub import install_pyrogram_stub
 
@@ -16,6 +16,7 @@ from module.core.enums import UploadStatus
 from module.utils.diagnostics import default_diagnostic
 from module.domain.transfer_state.models import UploadTask
 from module.infra.uploader import TelegramUploader
+from module.infra.semaphore import DynamicSemaphore
 from pyrogram.errors import FloodWait
 from pyrogram.errors.exceptions import FilePartMissing
 
@@ -147,6 +148,7 @@ class UploaderFloodWaitCase(unittest.TestCase):
                 class FakeClient:
                     def __init__(self):
                         self.me = SimpleNamespace(is_premium=True)
+                        self.save_file_semaphore = DynamicSemaphore(1)
 
                     def guess_mime_type(self, _file_path):
                         return 'application/octet-stream'
@@ -161,7 +163,6 @@ class UploaderFloodWaitCase(unittest.TestCase):
                 uploader.client = FakeClient()
                 uploader.loop = asyncio.new_event_loop()
                 uploader.upload_context = SimpleNamespace(diagnostic=default_diagnostic)
-                uploader._save_file_lock = asyncio.Lock()
                 uploader.upload_queue = SimpleNamespace(put_nowait=lambda item: None)
                 uploader.PART_UPLOAD_DELAY = 0
 
@@ -268,7 +269,7 @@ class UploaderFloodWaitCase(unittest.TestCase):
             self.assertEqual(UploadStatus.UPLOADING, upload_task.status)
             self.assertEqual([], status_updates)
 
-    def test_upload_complete_releases_local_storage_after_transfer_file_deleted(self):
+    def test_upload_completion_keeps_file_for_send_repair_and_releases_storage_after_send(self):
         with tempfile.TemporaryDirectory() as directory:
             original_directory = UploadTask.DIRECTORY_NAME
             UploadTask.DIRECTORY_NAME = os.path.join(directory, 'upload-cache')
@@ -282,6 +283,7 @@ class UploaderFloodWaitCase(unittest.TestCase):
                 uploader.event = SimpleNamespace(set=lambda: None)
                 uploader.pb = SimpleNamespace(progress=SimpleNamespace(remove_task=lambda task_id: None))
                 uploader.upload_context = SimpleNamespace(diagnostic=default_diagnostic)
+                uploader.upload_queue = asyncio.Queue()
                 upload_task = UploadTask(
                     chat_id=None,
                     file_path=file_path,
@@ -293,17 +295,34 @@ class UploaderFloodWaitCase(unittest.TestCase):
                     transfer_meta={'local_storage_release': lambda: released.append(True)}
                 )
 
+                upload_task.chat_id = 123
+                media = object()
                 uploader.upload_complete_callback(
                     upload_task=upload_task,
                     task_id=1,
-                    _future=SimpleNamespace(result=lambda: None)
+                    _future=SimpleNamespace(result=lambda: media)
                 )
+
+                self.assertEqual([], released)
+                self.assertTrue(os.path.exists(file_path))
+                self.assertEqual(UploadStatus.SUCCESS, upload_task.status)
+
+                self.assertEqual((media, upload_task), uploader.upload_queue.get_nowait())
+
+                async def invoke(_query):
+                    self.assertTrue(os.path.exists(file_path))
+
+                uploader.client = SimpleNamespace(resolve_peer=AsyncMock(), rnd_id=lambda: 99, invoke=invoke)
+                uploader.valid_link_cache = {}
+                with patch('module.infra.uploader.utils.parse_text_entities', new_callable=AsyncMock, return_value={}):
+                    asyncio.run(uploader.send_media(media, upload_task))
 
                 self.assertEqual([True], released)
                 self.assertIsNone(upload_task.transfer_meta['local_storage_release'])
                 self.assertFalse(os.path.exists(file_path))
-                self.assertEqual(UploadStatus.SUCCESS, upload_task.status)
+                self.assertEqual(UploadStatus.SENT, upload_task.status)
             finally:
+                UploadTask.TASKS.discard(upload_task)
                 UploadTask.DIRECTORY_NAME = original_directory
 
     def test_pikpak_upload_over_target_limit_fails_and_keeps_transfer_file(self):
@@ -411,6 +430,7 @@ class UploaderFloodWaitCase(unittest.TestCase):
             uploader.event = SimpleNamespace(set=lambda: None)
             uploader.pb = SimpleNamespace(progress=SimpleNamespace(remove_task=lambda task_id: None))
             uploader.upload_context = SimpleNamespace(diagnostic=default_diagnostic)
+            uploader.upload_queue = asyncio.Queue()
             upload_task = UploadTask(
                 chat_id='target-chat',
                 file_path=file_path,

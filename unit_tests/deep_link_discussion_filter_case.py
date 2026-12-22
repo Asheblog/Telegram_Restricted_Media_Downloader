@@ -274,6 +274,7 @@ class DiscussionDeepLinkFilterWebCase(unittest.TestCase):
             host = SimpleNamespace(
                 build_transfer_upload_meta=build_meta,
                 create_download_task=create_download_task,
+                gc=SimpleNamespace(message_filter={'media_types': {'photo': True}}),
             )
             runner = WebTransferRunner(host)
 
@@ -284,6 +285,7 @@ class DiscussionDeepLinkFilterWebCase(unittest.TestCase):
             ))
 
             self.assertEqual(1, len(created_downloads))
+            self.assertEqual(['photo'], created_downloads[0]['diy_download_type'])
             self.assertEqual(
                 'mychannel/7 - parent title',
                 created_downloads[0]['with_upload']['source_folder'],

@@ -26,7 +26,8 @@ class BotHostMixin:
             self,
             client: pyrogram.Client,
             message: pyrogram.types.Message,
-            with_upload: Union[dict, None] = None
+            with_upload: Union[dict, None] = None,
+            diy_download_type: Optional[list[str]] = None,
     ):
         link_meta: Union[dict, None] = await self.bot.get_download_link_from_bot(client, message)
         if link_meta is None:
@@ -59,7 +60,8 @@ class BotHostMixin:
             task: dict = await self.create_download_task(
                 message_ids=link,
                 retry=None,
-                with_upload=with_upload
+                with_upload=with_upload,
+                diy_download_type=diy_download_type,
             )
             invalid_link.add(link) if task.get('status') == DownloadStatus.FAILURE else self.bot_task_link.add(link)
         right_link -= invalid_link

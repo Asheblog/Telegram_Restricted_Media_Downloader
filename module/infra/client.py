@@ -6,8 +6,8 @@
 import asyncio
 import functools
 import inspect
-import time
 from collections import deque
+from contextlib import aclosing
 
 from datetime import datetime
 from hashlib import sha256
@@ -122,13 +122,15 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
                     raise ValueError('Negative offset for live photo requires file_size')
                 chunks = (file_size + 1024 * 1024 - 1) // (1024 * 1024)
                 offset += chunks
-            async for chunk in self.get_file(
+            async with aclosing(self.get_file(
                 file_id_obj, file_size=file_size, limit=limit, offset=offset
-            ):
-                yield chunk
+            )) as chunks:
+                async for chunk in chunks:
+                    yield chunk
             return
-        async for chunk in super().stream_media(message=message, limit=limit, offset=offset):
-            yield chunk
+        async with aclosing(super().stream_media(message=message, limit=limit, offset=offset)) as chunks:
+            async for chunk in chunks:
+                yield chunk
 
 
     async def authorize(self) -> pyrogram.types.User:
@@ -381,25 +383,13 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
         import asyncio as _asyncio
         from module.utils.qr_support import generate_qr_svg_data_url
 
-        def _wait():
-            return _asyncio.to_thread(auth_provider.wait_for_input)
-
-        async def _wait_input_cancellable(gen=None) -> dict:
-            while True:
-                if gen is not None and hasattr(auth_provider, 'current_wait_generation'):
-                    if auth_provider.current_wait_generation() != gen:
-                        return {}
-                if gen is not None:
-                    try:
-                        val = await _asyncio.to_thread(
-                            auth_provider.wait_for_input, 0.5, generation=gen
-                        )
-                    except TypeError:
-                        val = await _asyncio.to_thread(auth_provider.wait_for_input, 0.5)
-                else:
-                    val = await _asyncio.to_thread(auth_provider.wait_for_input, 0.5)
-                if val is not None:
-                    return val
+        async def _wait(*, keep_input_on_cancel: bool = False) -> dict:
+            gen = auth_provider.current_wait_generation()
+            try:
+                return await _asyncio.to_thread(auth_provider.wait_for_input, generation=gen)
+            except _asyncio.CancelledError:
+                auth_provider.cancel_waiters(keep_input=keep_input_on_cancel)
+                raise
 
         async def _complete_2fa_password(hint: str) -> pyrogram.types.User:
             self.password = None
@@ -451,36 +441,29 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
 
             self.password = None
             qr_login = QRLogin(self, [])
-            try:
-                await qr_login.recreate()
-            except Exception as e:
-                auth_provider.set_error(str(e))
-                return 'switch_phone'
-
             while True:
+                auth_provider.set_step(auth_provider.STEP_QR, '正在生成二维码…')
+                try:
+                    await qr_login.recreate()
+                except Exception as e:
+                    auth_provider.set_error(str(e))
+                    return 'switch_phone'
                 qr_image = generate_qr_svg_data_url(qr_login.url)
-                expires_at = getattr(qr_login, 'expires', None) or (time.time() + 30)
                 auth_provider.set_qr(
-                    qr_login.url,
                     qr_image,
                     '请使用 Telegram 手机端扫描二维码：设置 → 设备 → 关联桌面设备',
-                    expires_at=expires_at,
+                    expires_at=qr_login.r.expires,
                 )
-                wait_qr = _asyncio.create_task(qr_login.wait(timeout=30))
-                wait_gen = (
-                    auth_provider.current_wait_generation()
-                    if hasattr(auth_provider, 'current_wait_generation')
-                    else None
-                )
-                wait_input = _asyncio.create_task(_wait_input_cancellable(wait_gen))
+                wait_qr = _asyncio.create_task(qr_login.wait())
+                # A token refresh keeps the same prompt; don't drop an action
+                # submitted while the expired token's waiter is being replaced.
+                wait_input = _asyncio.create_task(_wait(keep_input_on_cancel=True))
                 try:
                     done, _ = await _asyncio.wait(
                         {wait_qr, wait_input},
                         return_when=_asyncio.FIRST_COMPLETED,
                     )
                 finally:
-                    if hasattr(auth_provider, 'cancel_waiters'):
-                        auth_provider.cancel_waiters()
                     for pending_task in (wait_qr, wait_input):
                         if not pending_task.done():
                             pending_task.cancel()
@@ -493,11 +476,8 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
                     try:
                         result = wait_qr.result()
                     except (_asyncio.TimeoutError, pyrogram.errors.AuthTokenExpired):
-                        try:
-                            await qr_login.recreate()
-                        except Exception as e:
-                            auth_provider.set_error(str(e))
-                        continue
+                        if wait_input not in done:
+                            continue
                     except pyrogram.errors.SessionPasswordNeeded:
                         hint = ''
                         try:
@@ -507,17 +487,12 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
                         return await _complete_2fa_password(hint)
                     except pyrogram.errors.BadRequest as e:
                         auth_provider.set_error(str(getattr(e, 'MESSAGE', e)))
-                        try:
-                            await qr_login.recreate()
-                        except Exception as recreate_error:
-                            auth_provider.set_error(str(recreate_error))
-                        continue
+                        return 'switch_phone'
                     except Exception as e:
                         auth_provider.set_error(str(e))
                         return None
-                    if isinstance(result, pyrogram.types.User):
+                    else:
                         return result
-                    return result if result is not None else None
 
                 if wait_input in done:
                     input_data = wait_input.result() or {}
@@ -526,10 +501,6 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
                     if mode == 'phone':
                         return 'switch_phone'
                     if action == 'refresh_qr' or mode == 'qr':
-                        try:
-                            await qr_login.recreate()
-                        except Exception as e:
-                            auth_provider.set_error(str(e))
                         continue
                     return 'switch_phone'
                 continue
@@ -568,7 +539,11 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
                     break
 
             if sent_code is None:
-                qr_result = await _run_qr_flow()
+                try:
+                    qr_result = await _run_qr_flow()
+                except _asyncio.CancelledError:
+                    auth_provider.cancel_waiters()
+                    raise
                 if isinstance(qr_result, pyrogram.types.User):
                     return qr_result
                 if qr_result == 'switch_phone':
@@ -1056,6 +1031,8 @@ class TelegramRestrictedMediaDownloaderSession(Session):
             sleep_threshold: float = SLEEP_THRESHOLD,
             retry_delay: float = RETRY_DELAY
     ):
+        if self._must_stay_stopped:
+            raise TimeoutError('Session stopped before the request could be sent')
         try:
             await asyncio.wait_for(self.is_started.wait(), self.WAIT_TIMEOUT)
         except asyncio.TimeoutError:
@@ -1072,6 +1049,8 @@ class TelegramRestrictedMediaDownloaderSession(Session):
         query_name = '.'.join(inner_query.QUALNAME.split('.')[1:])
         while True:
             for attempt in range(1, retries + 1):
+                if self._must_stay_stopped:
+                    raise TimeoutError('Session stopped before the request could be sent')
                 try:
                     return await self.send(query, timeout=timeout)
                 except (FloodWait, FloodPremiumWait) as e:
@@ -1092,6 +1071,8 @@ class TelegramRestrictedMediaDownloaderSession(Session):
 
                     await asyncio.sleep(amount)
                 except (OSError, InternalServerError, ServiceUnavailable, ConnectionError) as e:
+                    if self._must_stay_stopped:
+                        raise
                     log.info(
                         '[%s] Retrying "%s" due to: %s', attempt, query_name, str(e) or repr(e)
                     )

@@ -81,7 +81,6 @@ class AuthProvider:
         self.code_type: str = ""
         self.error: Optional[str] = None
         self.user_info: Optional[str] = None
-        self.qr_url: str = ""
         self.qr_image: str = ""
         self.auth_mode: str = "phone"
         self.qr_expires_at: Optional[float] = None
@@ -94,9 +93,11 @@ class AuthProvider:
         with self._cond:
             return self._wait_gen
 
-    def cancel_waiters(self) -> None:
+    def cancel_waiters(self, *, keep_input: bool = False) -> None:
         with self._cond:
             self._wait_gen += 1
+            if not keep_input:
+                self._input_value = None
             self._cond.notify_all()
 
     def wait_for_input(
@@ -106,10 +107,11 @@ class AuthProvider:
         generation: Optional[int] = None,
     ) -> Optional[dict]:
         with self._cond:
-            if generation is not None and self._wait_gen != generation:
-                return None
-            if self._input_value is None:
-                self._cond.wait(timeout=timeout)
+            self._cond.wait_for(
+                lambda: self._input_value is not None
+                or (generation is not None and self._wait_gen != generation),
+                timeout=timeout,
+            )
             if generation is not None and self._wait_gen != generation:
                 return None
             if self._input_value is None:
@@ -129,20 +131,22 @@ class AuthProvider:
     ):
         with self._lock:
             self.step = step
+            if self._input_value and self._input_value.get('step', step) != step:
+                self._input_value = None
             self.message = message
             self.hint = hint
             self.code_type = code_type or step
+            self._clear_qr()
             if step == self.STEP_QR:
                 self.auth_mode = "qr"
-            elif step in (self.STEP_PHONE, self.STEP_CODE, self.STEP_EMAIL_CODE, self.STEP_DONE):
-                self.auth_mode = "phone"
-                self.qr_url = ""
-                self.qr_image = ""
-                self.qr_expires_at = None
+
+    def _clear_qr(self) -> None:
+        self.auth_mode = "phone"
+        self.qr_image = ""
+        self.qr_expires_at = None
 
     def set_qr(
         self,
-        url: str,
         image_data_url: str,
         message: str = "",
         expires_at: Optional[float] = None,
@@ -150,8 +154,7 @@ class AuthProvider:
         with self._lock:
             self.step = self.STEP_QR
             self.auth_mode = "qr"
-            self.qr_url = str(url or "")
-            self.qr_image = str(image_data_url or "")
+            self.qr_image = image_data_url
             self.qr_expires_at = expires_at
             self.message = message
             self.hint = ""
@@ -162,15 +165,15 @@ class AuthProvider:
         with self._lock:
             self.error = error
             self.step = self.STEP_ERROR
+            self._clear_qr()
 
     def set_done(self, user_info: str):
         with self._lock:
             self.step = self.STEP_DONE
             self.user_info = user_info
             self.error = None
-            self.qr_url = ""
-            self.qr_image = ""
-            self.qr_expires_at = None
+            self._input_value = None
+            self._clear_qr()
 
     def get_state(self) -> dict:
         with self._lock:
@@ -181,7 +184,6 @@ class AuthProvider:
                 "code_type": self.code_type,
                 "error": self.error,
                 "user": self.user_info,
-                "qr_url": self.qr_url,
                 "qr_image": self.qr_image,
                 "auth_mode": self.auth_mode,
                 "qr_expires_at": self.qr_expires_at,

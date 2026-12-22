@@ -138,6 +138,7 @@ class TransferEngine:
                 media_group = None
             with_upload['message_id'] = getattr(message, 'id', None)
             with_upload['media_group'] = media_group
+            with_upload['media_group_id'] = getattr(message, 'media_group_id', None)
             with_upload.setdefault('_local_storage_release', None)
             self.ensure_uploader().download_upload(
                 with_upload=with_upload,
@@ -541,8 +542,6 @@ class TransferEngine:
         title_override = self.get_download_message_title(message)
         temp_file_path: str = self.app.get_temp_file_path(message, dtype, title_override=title_override)
         _sever_meta = getattr(message, dtype)
-        if _sever_meta is None and dtype == DownloadType.LIVE_PHOTO:
-            _sever_meta = getattr(message, 'photo', None) or getattr(message, 'live_photo', None)
         sever_file_size: int = getattr(_sever_meta, 'file_size', 0)
         file_name: str = split_path(temp_file_path).get('file_name')
         save_directory: str = os.path.join(self.env_save_directory(message), file_name)

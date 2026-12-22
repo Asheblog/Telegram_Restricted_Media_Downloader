@@ -38,7 +38,7 @@ class LiveTransferWireCase(unittest.TestCase):
             return {'status': 'ok'}
 
         downloader.create_download_task = fake_create_download_task
-        downloader.watch_manager = SimpleNamespace(_download_chat_watch_id={})
+        downloader.watch_manager = SimpleNamespace(download_watch_topics=lambda chat_id: {})
         downloader._message_chain_context = lambda message, watch_id=None: ('trace', '-100', 7)
         downloader._log_system_chain = lambda **kwargs: None
         downloader.runtime_message_filter = lambda override=None: SimpleNamespace(
@@ -60,6 +60,37 @@ class LiveTransferWireCase(unittest.TestCase):
         self.assertEqual(1, len(calls))
         self.assertEqual('https://t.me/source/7', calls[0]['message_ids'])
         self.assertTrue(calls[0]['single_link'])
+
+    def test_forward_download_fallback_keeps_static_photo_selection(self):
+        from pyrogram.errors.exceptions.bad_request_400 import MediaCaptionTooLong
+
+        from module.transfer.live_transfer import LiveTransferService
+
+        host = SimpleNamespace(
+            app=SimpleNamespace(client=object()),
+            gc=SimpleNamespace(download_upload=True, message_filter={}),
+            is_pikpak_target=lambda target_link: False,
+            last_client=None,
+            build_download_upload_meta=lambda **kwargs: {},
+            _log_system_chain=lambda **kwargs: None,
+            create_bot_transfer_progress=AsyncMock(return_value=None),
+            create_download_task=AsyncMock(),
+        )
+        service = LiveTransferService(host=host)
+        service.copy_source_message = AsyncMock(side_effect=MediaCaptionTooLong())
+        message = SimpleNamespace(
+            id=7, link='https://t.me/source/7', photo=object(), live_photo=object(), copy=AsyncMock(),
+        )
+
+        asyncio.run(service.forward(
+            client=object(), message=message, message_id=7, origin_chat_id=-100,
+            target_chat_id=-200, target_link='https://t.me/target',
+            trace_id='trace', source_folder='source', download_upload=True,
+            media_types_override={'photo': True},
+        ))
+
+        host.create_download_task.assert_awaited_once()
+        self.assertEqual(['photo'], host.create_download_task.await_args.kwargs['diy_download_type'])
 
     def test_facade_forward_discussion_replies_uses_live_transfer(self):
         TelegramRestrictedMediaDownloader = _import_downloader()

@@ -91,6 +91,9 @@ class SettingsOperations:
         app.is_shutdown = user_config.get("is_shutdown")
         app.max_download_task = user_config["max_tasks"]["download"]
         app.max_upload_task = user_config["max_tasks"]["upload"]
+        upload_limit_notifier = getattr(app, "_upload_limit_notifier", None)
+        if callable(upload_limit_notifier):
+            upload_limit_notifier()
         app.max_download_retries = user_config["max_retries"]["download"]
         app.max_upload_retries = user_config["max_retries"]["upload"]
         app.save_directory = user_config.get("save_directory")

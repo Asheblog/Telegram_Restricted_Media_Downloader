@@ -64,6 +64,13 @@ def media_types_to_download_type_list(media_types: Any) -> list[str]:
     return [t for t in DOWNLOAD_MEDIA_TYPES if allowed.get(t)]
 
 
+def download_types_for_media_filter(allowed: dict) -> list[str]:
+    """Use the resolved filter for downloads; an all-off filter is unrestricted."""
+    if not any(allowed.values()):
+        return list(DOWNLOAD_MEDIA_TYPES)
+    return [dtype for dtype in DOWNLOAD_MEDIA_TYPES if allowed.get(dtype)]
+
+
 def resolve_message_media_dtype(message: Any, media_types: Any = None) -> Optional[str]:
     """Resolve the effective media dtype for a message under an allowlist.
 

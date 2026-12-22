@@ -6,6 +6,7 @@ from pyrogram.errors.exceptions.bad_request_400 import PeerIdInvalid
 from pyrogram.handlers import MessageHandler
 
 from module import log
+from module.core.topic_filter import TopicMessageFilter, parse_topic_ids
 from module.domain.archive_naming.source_folders import normalize_archive_title_source
 from module.persistence.transfer_store import TransferStatus
 from module.utils.flag_support import make_forward_watch_rule
@@ -50,6 +51,7 @@ class LiveWatchApplicator:
         host = self._host
         watch_type = payload.get('watch_type')
         user_client = host.user or host.app.client
+        topic_ids = parse_topic_ids(payload.get('topic_ids'))
         if watch_type == 'download':
             link = payload.get('source_link')
             watch_id = host.download_watch_id(link)
@@ -58,20 +60,28 @@ class LiveWatchApplicator:
                 host.web_pending_watches.pop(watch_id, None)
                 return
             try:
+                link_topic_id = extract_info_from_link(link).topic_id
+            except Exception:
+                link_topic_id = None
+            try:
                 chat = await user_client.get_chat(link)
                 chat_id = chat.id
-                topic_id = None
             except PeerIdInvalid:
                 meta = await parse_link(client=host.app.client, link=link)
                 chat_id = meta.get('chat_id')
-                topic_id = meta.get('topic_id')
-            if topic_id:
-                chat_filters = pyrogram.filters.chat(chat_id) & pyrogram.filters.topic(topic_id)
+                link_topic_id = meta.get('topic_id') or link_topic_id
+            if link_topic_id or topic_ids:
+                chat_filters = TopicMessageFilter(
+                    chat_id=chat_id,
+                    link_topic_id=link_topic_id,
+                    topic_ids=topic_ids,
+                )
             else:
                 chat_filters = pyrogram.filters.chat(chat_id)
             handler = MessageHandler(host.listen_download, filters=chat_filters)
             host.listen_download_chat[link] = handler
-            host.watch_manager._download_chat_watch_id[str(chat_id)] = watch_id
+            watch_manager = host.watch_manager
+            watch_manager.register_download_watch(str(chat_id), watch_id, link_topic_id)
             user_client.add_handler(handler)
             host.web_watch_handler_clients[watch_id] = user_client
             LiveWatchApplicator._set_live_watch_status(host,watch_id, TransferStatus.RUNNING)
@@ -90,6 +100,7 @@ class LiveWatchApplicator:
             rule = make_forward_watch_rule(
                 source_link, target_link, include_comment, resolve_deep_link,
                 archive_by_author, archive_title_source,
+                topic_ids=topic_ids,
             )
             watch_id = host.forward_watch_id(rule)
             if rule in host.listen_forward_chat:
@@ -107,11 +118,14 @@ class LiveWatchApplicator:
                 meta = await parse_link(client=host.app.client, link=source_link)
                 topic_id = meta.get('topic_id') or topic_id
                 chat_id = meta.get('chat_id')
-            chat_filters = (
-                pyrogram.filters.chat(chat_id) & pyrogram.filters.topic(topic_id)
-                if topic_id
-                else pyrogram.filters.chat(chat_id)
-            )
+            if topic_id or topic_ids:
+                chat_filters = TopicMessageFilter(
+                    chat_id=chat_id,
+                    link_topic_id=topic_id,
+                    topic_ids=topic_ids,
+                )
+            else:
+                chat_filters = pyrogram.filters.chat(chat_id)
             handler = MessageHandler(host.listen_forward, filters=chat_filters)
             host.listen_forward_chat[rule] = handler
             user_client.add_handler(handler)

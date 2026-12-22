@@ -172,6 +172,7 @@ class UploadTask:
         self.transfer_meta: dict = transfer_meta or {}
         self.status_callback: Optional[Callable] = status_callback
         self.progress_callback: Optional[Callable] = progress_callback
+        self.awaiting_send: bool = False
         self.sha256: str = calc_sha256(file_path=self.file_path)
         self.prompt: str = ''
 
@@ -198,8 +199,6 @@ class UploadTask:
                             more = ''
                             if self.send_as_media_group:
                                 more += f'(等待所有媒体上传完成以媒体组发送)'
-                            if self.with_delete:
-                                more += '(本地文件已删除)'
                             console.log(
                                 f'{_t(KeyWord.UPLOAD_TASK)}'
                                 f'{_t(KeyWord.CHANNEL)}:"{self.chat_id}",'
@@ -357,34 +356,6 @@ class UploadTask:
             if not isinstance(part, int) or part != missing_part
         ]
         self.save_json()
-
-    @staticmethod
-    def has_pending_media_group_tasks() -> bool:
-        """检查是否还有IDLE或UPLOADING状态且属于媒体组的任务。"""
-        for task in UploadTask.TASKS:
-            if task.status in (UploadStatus.PENDING, UploadStatus.UPLOADING) and task.is_media_group:
-                return True
-        return False
-
-    @staticmethod
-    def get_media_group_task_count(message_ids: set) -> int:
-        """获取指定media_group_id和message_ids列表中已创建的UploadTask数量。
-
-        Args:
-            message_ids: 需要检查的message_id集合。
-
-        Returns:
-            int: 已创建的UploadTask数量(排除已发送的任务)。
-        """
-        if not message_ids:
-            return 0
-
-        count = 0
-        for task in UploadTask.TASKS:
-            if task.message_id in message_ids and task.status != UploadStatus.SENT:
-                count += 1
-
-        return count
 
     def get_missing_parts(self) -> list:
         """获取缺失的分片索引。"""

@@ -36,8 +36,8 @@ class LiveWatchManager:
         self.web_watch_handler_clients = (
             web_watch_handler_clients if web_watch_handler_clients is not None else {}
         )
-        # chat_id → watch_id 反向映射，供 listen_download 过滤事件记录使用
-        self._download_chat_watch_id: dict = {}
+        # Keep registration order, like Kurigram's first matching handler.
+        self._download_watches_by_chat: dict[str, dict[str, Optional[int]]] = {}
         self._transfer_store_getter = transfer_store_getter
         self._operation_submitter = operation_submitter
         self._user_getter = user_getter
@@ -73,6 +73,12 @@ class LiveWatchManager:
     @staticmethod
     def forward_watch_id(rule: str) -> str:
         return f"forward:{rule}"
+
+    def register_download_watch(self, chat_id: str, watch_id: str, link_topic_id: Optional[int] = None) -> None:
+        self._download_watches_by_chat.setdefault(chat_id, {})[watch_id] = link_topic_id
+
+    def download_watch_topics(self, chat_id: str) -> dict[str, Optional[int]]:
+        return self._download_watches_by_chat.get(chat_id, {})
 
     @staticmethod
     def watch_payload_from_record(watch: dict) -> dict:
@@ -417,12 +423,10 @@ class LiveWatchManager:
                 client.remove_handler(handler)
             self.listen_download_chat.pop(value, None)
             self.web_pending_watches.pop(watch_id, None)
-            # 清理 chat_id → watch_id 反向映射
-            stale_keys = [
-                k for k, v in self._download_chat_watch_id.items() if v == watch_id
-            ]
-            for k in stale_keys:
-                self._download_chat_watch_id.pop(k, None)
+            for chat_key, topics in list(self._download_watches_by_chat.items()):
+                topics.pop(watch_id, None)
+                if not topics:
+                    del self._download_watches_by_chat[chat_key]
             if store:
                 store.delete_live_transfer_watch(watch_id)
                 store.delete_live_watch_events(watch_id)

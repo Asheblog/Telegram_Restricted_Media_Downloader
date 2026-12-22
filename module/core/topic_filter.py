@@ -105,9 +105,39 @@ def extract_message_topic_id(message: Any) -> Optional[int]:
         thread_id = None
     if thread_id is not None and thread_id > 0:
         return int(thread_id)
+    topic = getattr(message, "topic", None)
+    topic_id = getattr(topic, "id", None)
+    if isinstance(topic_id, int) and not isinstance(topic_id, bool) and topic_id > 0:
+        return int(topic_id)
     if getattr(getattr(message, "chat", None), "is_forum", False):
         return 1
     return None
+
+
+class TopicMessageFilter:
+    """Callable Kurigram filter combining chat and forum-topic constraints."""
+
+    def __init__(
+        self,
+        *,
+        chat_id: Any = None,
+        link_topic_id: Optional[int] = None,
+        topic_ids: Any = None,
+    ) -> None:
+        self.chat_id = chat_id
+        self.link_topic_id = link_topic_id
+        self.topic_ids = parse_topic_ids(topic_ids)
+
+    async def __call__(self, client: Any, update: Any) -> bool:
+        if self.chat_id is not None:
+            chat = getattr(update, "chat", None)
+            if str(getattr(chat, "id", "")) != str(self.chat_id):
+                return False
+        return message_matches_topic_filter(
+            update,
+            link_topic_id=self.link_topic_id,
+            topic_ids=self.topic_ids,
+        )
 
 
 def message_matches_topic_filter(

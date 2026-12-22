@@ -4,6 +4,7 @@ import asyncio
 import base64
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -16,8 +17,8 @@ sys.argv = [sys.argv[0]]
 
 from module.adapters.webui.contracts import WebUiApiError
 from module.adapters.webui.server import AuthProvider, WebUiServer
-from module.core.app import DownloadFileName
-from module.core.enums import DownloadType
+from module.core.app import Application, DownloadFileName
+from module.core.enums import DownloadStatus, DownloadType
 from module.core.media_types import matches_allowlist, resolve_message_media_dtype
 from module.core.topic_filter import (
     extract_message_topic_id,
@@ -27,6 +28,8 @@ from module.core.topic_filter import (
     serialize_topic_ids,
 )
 from module.infra import client as client_mod
+from module.downloader import TelegramRestrictedMediaDownloader
+from module.domain.transfer_state.models import DownloadTask
 from module.infra.client import TelegramRestrictedMediaDownloaderClient
 from module.persistence.transfer_store import TransferStatus, TransferStore
 from module.transfer.live_watch import LiveWatchManager
@@ -41,7 +44,7 @@ def _make_fake_qr_login(user):
 
         def __init__(self, _client, _scopes):
             self.url = 'tg://login?token=first'
-            self.expires = int(time.time()) + 30
+            self.r = SimpleNamespace(expires=int(time.time()) + 12)
             self.wait_calls = 0
             self.recreate_calls = 0
 
@@ -50,7 +53,8 @@ def _make_fake_qr_login(user):
             self.recreate_calls += 1
             self.url = f'tg://login?token=gen-{self.recreate_calls}'
 
-        async def wait(self, timeout=30):
+        async def wait(self, timeout=None):
+            assert timeout is None, 'Kurigram must derive the timeout from the token expiry'
             self.wait_calls += 1
             if self.wait_calls == 1:
                 raise asyncio.TimeoutError()
@@ -69,11 +73,11 @@ class QrLoginCase(unittest.TestCase):
 
     def test_auth_provider_qr_state_timeout_and_submit(self):
         provider = AuthProvider()
-        provider.set_qr('tg://login?token=x', 'data:image/svg+xml;base64,AAA', 'scan', expires_at=123.0)
+        provider.set_qr('data:image/svg+xml;base64,AAA', 'scan', expires_at=123.0)
         state = provider.get_state()
         self.assertEqual('qr', state['step'])
         self.assertEqual('qr', state['auth_mode'])
-        self.assertEqual('tg://login?token=x', state['qr_url'])
+        self.assertNotIn('qr_url', state)
         self.assertEqual('data:image/svg+xml;base64,AAA', state['qr_image'])
         self.assertEqual(123.0, state['qr_expires_at'])
 
@@ -87,20 +91,44 @@ class QrLoginCase(unittest.TestCase):
         phone_state = provider.get_state()
         self.assertEqual('phone', phone_state['step'])
         self.assertEqual('phone', phone_state['auth_mode'])
-        self.assertEqual('', phone_state['qr_url'])
         self.assertEqual('', phone_state['qr_image'])
         self.assertIsNone(phone_state['qr_expires_at'])
 
         # cancel_waiters wakes old generation without consuming next submit
         gen = provider.current_wait_generation()
+        provider.submit({'step': 'phone', 'mode': 'qr'})
         provider.cancel_waiters()
         self.assertNotEqual(gen, provider.current_wait_generation())
         self.assertIsNone(provider.wait_for_input(timeout=0.01, generation=gen))
+        self.assertIsNone(provider.wait_for_input(timeout=0.01))
         provider.submit({'password': 'pw'})
         self.assertEqual(
             {'password': 'pw'},
             provider.wait_for_input(timeout=1.0, generation=provider.current_wait_generation()),
         )
+
+    def test_auth_provider_discards_qr_when_leaving_scan(self):
+        provider = AuthProvider()
+        for transition in (lambda: provider.set_step(provider.STEP_PASSWORD),
+                           lambda: provider.set_error('network error'),
+                           lambda: provider.set_done('test user')):
+            provider.set_qr('data:image/svg+xml;base64,AAA', expires_at=123.0)
+            transition()
+            self.assertEqual('', provider.get_state()['qr_image'])
+            self.assertIsNone(provider.get_state()['qr_expires_at'])
+
+    def test_qr_timer_keeps_only_input_for_the_same_prompt(self):
+        provider = AuthProvider()
+        provider.set_qr('test QR')
+        action = {'step': 'qr', 'mode': 'phone'}
+        provider.submit(action)
+        provider.cancel_waiters(keep_input=True)
+        self.assertEqual(action, provider.wait_for_input(timeout=0.01))
+
+        provider.submit(action)
+        provider.cancel_waiters(keep_input=True)
+        provider.set_step(provider.STEP_PASSWORD)
+        self.assertIsNone(provider.wait_for_input(timeout=0.01))
 
     def _make_client(self):
         client = TelegramRestrictedMediaDownloaderClient.__new__(
@@ -110,6 +138,33 @@ class QrLoginCase(unittest.TestCase):
         client.phone_code = None
         client.password = None
         return client
+
+    def test_cancel_phone_prompt_releases_the_input_thread(self):
+        started = threading.Event()
+        released = threading.Event()
+
+        class ObservingProvider(AuthProvider):
+            def wait_for_input(self, *args, **kwargs):
+                started.set()
+                try:
+                    return super().wait_for_input(*args, **kwargs)
+                finally:
+                    released.set()
+
+        provider = ObservingProvider()
+
+        async def run():
+            auth = asyncio.create_task(self._make_client().authorize_webui(provider))
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 1))
+                auth.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await auth
+                self.assertTrue(await asyncio.to_thread(released.wait, 0.5))
+            finally:
+                provider.submit({'mode': 'phone'})
+
+        asyncio.run(run())
 
     def test_authorize_webui_switches_to_qr_and_logs_in(self):
         user = SimpleNamespace(id=42, first_name='Alice')
@@ -128,7 +183,7 @@ class QrLoginCase(unittest.TestCase):
         class ImmediateQR:
             def __init__(self, _client, _scopes):
                 self.url = 'tg://login?token=ok'
-                self.expires = int(time.time()) + 30
+                self.r = SimpleNamespace(expires=int(time.time()) + 30)
                 self.recreate_calls = 0
 
             async def recreate(self):
@@ -187,7 +242,7 @@ class QrLoginCase(unittest.TestCase):
         class TwoFactorQR:
             def __init__(self, _client, _scopes):
                 self.url = 'tg://login?token=2fa'
-                self.expires = int(time.time()) + 30
+                self.r = SimpleNamespace(expires=int(time.time()) + 30)
 
             async def recreate(self):
                 pass
@@ -207,6 +262,69 @@ class QrLoginCase(unittest.TestCase):
 
 
 class LivePhotoCase(unittest.TestCase):
+    def test_download_queue_selects_live_or_static_component(self):
+        async def run():
+            downloader = TelegramRestrictedMediaDownloader.__new__(TelegramRestrictedMediaDownloader)
+            downloader.app = SimpleNamespace(
+                current_task_num=0, max_download_task=1, get_file_type=lambda *_: 'photo',
+            )
+            downloader.transfer_store = None
+            downloader.release_download_upload_window = lambda _: None
+            downloader.prepare_download_upload_meta = AsyncMock(return_value=None)
+            selected = []
+            downloader.get_media_meta = lambda message, dtype: {
+                'id': 55, 'temp': 'temp', 'size': getattr(message, dtype).file_size,
+                'name': 'media', 'path': 'media', 'display_size': 'media',
+            }
+
+            def record(**kwargs):
+                selected.append((kwargs['media_type'], kwargs['file_size']))
+                return {'_skip_download': True}
+
+            downloader.create_transfer_item_for_download = record
+            message = SimpleNamespace(
+                id=55, live_photo=SimpleNamespace(file_size=123), photo=SimpleNamespace(file_size=50),
+            )
+            with patch.object(DownloadTask, 'LINK_INFO', {}):
+                DownloadTask('synthetic', 'single', 1, 0, set(), {})
+                for allowed in (['photo', 'live_photo'], ['live_photo'], ['photo']):
+                    downloader.app.download_type = allowed
+                    await downloader._TelegramRestrictedMediaDownloader__add_task(
+                        1, 'single', 'synthetic', message, {'count': 0, 'id': -1},
+                    )
+            return selected
+
+        self.assertEqual([('live_photo', 123), ('live_photo', 123), ('photo', 50)], asyncio.run(run()))
+
+    def test_live_photo_stat_records_the_downloaded_component(self):
+        app = Application.__new__(Application)
+        StatisticalTable.__init__(app)
+        message = SimpleNamespace(live_photo=object(), photo=object())
+        app.get_file_type(message, 'photo.jpg.temp', DownloadStatus.SUCCESS)
+        app.get_file_type(message, 'motion.mov.temp', DownloadStatus.SUCCESS)
+        self.assertEqual({'photo.jpg.temp'}, app.success_photo)
+        self.assertEqual({'motion.mov.temp'}, app.success_live_photo)
+
+    def test_web_transfer_download_keeps_the_effective_photo_selection(self):
+        async def run():
+            host = SimpleNamespace(
+                gc=SimpleNamespace(message_filter={'media_types': {'photo': True}}),
+                build_transfer_upload_meta=lambda **_: {'target_link': 'synthetic'},
+                create_download_task=AsyncMock(return_value={'status': DownloadStatus.DOWNLOADING}),
+            )
+            runner = WebTransferRunner(host)
+            message = SimpleNamespace(live_photo=object(), photo=object())
+            for task, expected in (
+                ({}, ['photo']),
+                ({'media_types': {'live_photo': True}}, ['live_photo']),
+                ({'media_types': {}}, list(DownloadType())),
+                ({'media_types': {'text': True}}, []),
+            ):
+                await runner.create_web_transfer_fallback_download(task, message=message)
+                self.assertCountEqual(expected, host.create_download_task.await_args.kwargs['diy_download_type'])
+
+        asyncio.run(run())
+
     def test_allowlist_and_dtype_resolution(self):
         msg = SimpleNamespace(live_photo=SimpleNamespace(file_size=123), photo=SimpleNamespace(file_size=50))
         self.assertTrue(matches_allowlist(msg, {'live_photo': True, 'photo': False}))
@@ -259,6 +377,28 @@ class LivePhotoCase(unittest.TestCase):
             self.assertEqual([b'chunk'], chunks_live)
             self.assertEqual([b'chunk'], chunks_photo)
             self.assertEqual(['decoded_live', 'decoded_photo'], chosen)
+
+        asyncio.run(run())
+
+    def test_closing_live_photo_stream_releases_inner_stream_immediately(self):
+        async def run():
+            closed = False
+
+            async def get_file(*args, **kwargs):
+                nonlocal closed
+                try:
+                    yield b'chunk'
+                finally:
+                    closed = True
+
+            client = object.__new__(TelegramRestrictedMediaDownloaderClient)
+            client.get_file = get_file
+            message = SimpleNamespace(live_photo=SimpleNamespace(file_id='LIVE_ID', file_size=10))
+            with patch.object(client_mod.FileId, 'decode'):
+                stream = client.stream_media(message, download_type=DownloadType.LIVE_PHOTO)
+                self.assertEqual(b'chunk', await anext(stream))
+                await stream.aclose()
+                self.assertTrue(closed)
 
         asyncio.run(run())
 
@@ -481,7 +621,7 @@ class ForumTopicFilterCase(unittest.TestCase):
                 listen_download_chat={'https://t.me/forum': object()},
                 transfer_store_getter=lambda: store,
             )
-            manager._download_chat_watch_id['-100777'] = 'download:https://t.me/forum'
+            manager.register_download_watch('-100777', 'download:https://t.me/forum')
             store.upsert_live_transfer_watch(
                 watch_id='download:https://t.me/forum', watch_type='download',
                 source_link='https://t.me/forum', status=TransferStatus.RUNNING,

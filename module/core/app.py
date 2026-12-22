@@ -93,10 +93,7 @@ class Application(UserConfig, StatisticalTable):
         )
         provider = getattr(self, "download_prefetch_provider", None)
         if callable(provider) and hasattr(client, "download_prefetch_chunks"):
-            try:
-                client.download_prefetch_chunks = max(1, min(8, int(provider() or 4)))
-            except Exception:
-                pass
+            client.download_prefetch_chunks = provider()
         return client
 
     def rebuild_client(self) -> pyrogram.Client:
@@ -223,7 +220,9 @@ class Application(UserConfig, StatisticalTable):
     def get_file_type(self, *args) -> str:
         message, file_name, download_type = args
         if getattr(message, 'live_photo', None):
-            return DownloadType.LIVE_PHOTO
+            if file_name.removesuffix('.temp').endswith('.mov'):
+                return DownloadType.LIVE_PHOTO
+            return DownloadType.PHOTO
         for i in DownloadType():
             if i == DownloadType.LIVE_PHOTO:
                 continue
