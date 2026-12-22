@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { I18nProvider, useI18n } from '../contexts/I18nContext';
-import { Drawer, Modal, StatusBadge, statusToBadge } from './ui';
+import { Drawer, Modal, Select, StatusBadge, statusToBadge } from './ui';
 
 function LanguageToggle() {
   const { toggleLang } = useI18n();
@@ -48,5 +48,27 @@ describe('StatusBadge', () => {
     expect(screen.getByText('Running')).toBeInTheDocument();
     expect(screen.queryByText('运行中')).not.toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Close' })).toHaveLength(2);
+  });
+});
+
+describe('Select', () => {
+  it('supports compact non-full-width sizing without conflicting w-full or h-[34px] classes', () => {
+    render(
+      <>
+        <Select aria-label="default-select">
+          <option value="1">1</option>
+        </Select>
+        <Select aria-label="compact-select" size="sm" fullWidth={false}>
+          <option value="1">1</option>
+        </Select>
+      </>,
+    );
+    const defaultSelect = screen.getByLabelText('default-select');
+    expect(defaultSelect).toHaveClass('w-full', 'h-[34px]', 'text-[13px]');
+
+    const compactSelect = screen.getByLabelText('compact-select');
+    expect(compactSelect).toHaveClass('w-auto', 'h-[28px]', 'text-[12px]');
+    expect(compactSelect).not.toHaveClass('w-full');
+    expect(compactSelect).not.toHaveClass('h-[34px]');
   });
 });

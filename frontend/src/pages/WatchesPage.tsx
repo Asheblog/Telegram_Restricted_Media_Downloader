@@ -122,23 +122,46 @@ function InspectorPager({
   const { lang, t } = useI18n();
   const totalPages = total === undefined ? null : Math.ceil(total / pageSize);
   const currentPage = Math.floor(offset / pageSize) + 1;
-  return (
-    <div className="border-t border-line-subtle pt-2.5 mt-1 flex flex-wrap items-center justify-between gap-2 text-[12px] text-secondary">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="mono" aria-live="polite">
-          {total !== undefined && totalPages !== null && (
-            <>
-              {totalPages > 0 && <>{watchCopy(lang, 'page', { current: currentPage, total: totalPages })} · </>}
-              {watchCopy(lang, loadedOnly ? 'loaded' : 'total', { count: total })}
-            </>
-          )}
-        </span>
-        {onPageSizeChange && (
+  const summary = total !== undefined && totalPages !== null && (
+    <>
+      {totalPages > 0 && <>{watchCopy(lang, 'page', { current: currentPage, total: totalPages })} · </>}
+      {watchCopy(lang, loadedOnly ? 'loaded' : 'total', { count: total })}
+    </>
+  );
+  const navButtons = (
+    <>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={offset <= 0}
+        onClick={() => onOffsetChange(Math.max(0, offset - pageSize))}
+      >
+        {t('prevPage')}
+      </Button>
+      <Button
+        size="sm"
+        variant="secondary"
+        disabled={total === undefined || offset + pageSize >= total}
+        onClick={() => onOffsetChange(offset + pageSize)}
+      >
+        {t('nextPage')}
+      </Button>
+    </>
+  );
+  if (onPageSizeChange) {
+    return (
+      <div className="border-t border-line-subtle pt-2.5 mt-1 space-y-2 text-[12px] text-secondary">
+        <div className="mono leading-5 min-h-[20px]" aria-live="polite">
+          {summary}
+        </div>
+        <div className="flex items-center justify-between gap-2">
           <Select
+            size="sm"
+            fullWidth={false}
             aria-label={watchCopy(lang, 'rowsPerPage')}
             value={pageSize}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="w-auto"
+            className="cursor-pointer"
           >
             {EVENT_PAGE_SIZES.map((opt) => (
               <option key={opt} value={opt}>
@@ -146,26 +169,17 @@ function InspectorPager({
               </option>
             ))}
           </Select>
-        )}
+          <div className="flex items-center gap-1.5 shrink-0">{navButtons}</div>
+        </div>
       </div>
-      <div className="flex items-center gap-1.5">
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={offset <= 0}
-          onClick={() => onOffsetChange(Math.max(0, offset - pageSize))}
-        >
-          {t('prevPage')}
-        </Button>
-        <Button
-          size="sm"
-          variant="secondary"
-          disabled={total === undefined || offset + pageSize >= total}
-          onClick={() => onOffsetChange(offset + pageSize)}
-        >
-          {t('nextPage')}
-        </Button>
-      </div>
+    );
+  }
+  return (
+    <div className="border-t border-line-subtle pt-2.5 mt-1 flex flex-wrap items-center justify-between gap-2 text-[12px] text-secondary">
+      <span className="mono" aria-live="polite">
+        {summary}
+      </span>
+      <div className="flex items-center gap-1.5">{navButtons}</div>
     </div>
   );
 }

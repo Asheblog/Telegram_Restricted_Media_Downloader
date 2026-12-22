@@ -251,15 +251,24 @@ export function Input({
   );
 }
 
+export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'size'> {
+  size?: 'sm' | 'md';
+  fullWidth?: boolean;
+}
+
 export function Select({
+  size = 'md',
+  fullWidth = true,
   className,
   children,
   ...rest
-}: SelectHTMLAttributes<HTMLSelectElement>) {
+}: SelectProps) {
   return (
     <select
       className={clsx(
-        'w-full h-[34px] px-2.5 rounded-[8px] bg-surface border border-line text-primary text-[13px] focus:outline-none focus:border-focus focus:ring-2 focus:ring-focus/20 disabled:opacity-50',
+        'rounded-[8px] bg-surface border border-line text-primary focus:outline-none focus:border-focus focus:ring-2 focus:ring-focus/20 disabled:opacity-50',
+        size === 'md' ? 'h-[34px] px-2.5 text-[13px]' : 'h-[28px] px-2 text-[12px]',
+        fullWidth ? 'w-full' : 'w-auto shrink-0',
         className,
       )}
       {...rest}

@@ -119,6 +119,11 @@ describe('WatchesPage event stream pagination', () => {
     expect(eventCalls[0].searchParams.get('offset')).toBe('0');
     expect(screen.getByText('转发成功 #8')).toBeInTheDocument();
     expect(screen.queryByText('转发成功 #9')).not.toBeInTheDocument();
+    const pageSizeSelect = screen.getByLabelText('每页显示条数');
+    expect(pageSizeSelect).toHaveClass('w-auto', 'h-[28px]', 'text-[12px]');
+    expect(pageSizeSelect).not.toHaveClass('w-full');
+    expect(pageSizeSelect.parentElement).toContainElement(screen.getByRole('button', { name: '上一页' }));
+    expect(pageSizeSelect.parentElement).toContainElement(screen.getByRole('button', { name: '下一页' }));
 
     fireEvent.click(screen.getByRole('button', { name: '下一页' }));
     expect(await screen.findByText('转发成功 #9')).toBeInTheDocument();
