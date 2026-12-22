@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 
 from module.core.archive_title_source import normalize_archive_title_source
 from module.core.media_types import normalize_media_types, serialize_media_types
+from module.core.topic_filter import parse_topic_ids, serialize_topic_ids
 from module.persistence.store.constants import (
     DEFAULT_RECONCILE_MIN_INTERVAL_SECONDS,
     STALE_EMPTY_WATCH_INLINE_TIMEOUT_SECONDS,
@@ -28,12 +29,14 @@ class TasksMixin:
         execution_mode: str = ExecutionMode.WEB_QUEUE,
         watch_id: Optional[str] = None,
         media_types: Optional[dict] = None,
+        topic_ids: Optional[list[int]] = None,
     ) -> int:
         now = self.utc_now()
         mode = execution_mode or ExecutionMode.WEB_QUEUE
         if mode not in (ExecutionMode.WEB_QUEUE, ExecutionMode.WATCH_INLINE):
             mode = ExecutionMode.WEB_QUEUE
         media_types_json = serialize_media_types(media_types)
+        topic_ids_json = serialize_topic_ids(topic_ids)
         with self.connect() as conn:
             cursor = conn.execute(
                 """
@@ -41,8 +44,8 @@ class TasksMixin:
                     source_link, target_link, target_profile, start_id, end_id,
                     include_comment, resolve_deep_link, archive_by_author,
                     archive_title_source, execution_mode, watch_id,
-                    media_types, status, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    media_types, topic_ids, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     source_link,
@@ -57,6 +60,7 @@ class TasksMixin:
                     mode,
                     watch_id or None,
                     media_types_json,
+                    topic_ids_json,
                     TransferStatus.PENDING,
                     now,
                     now,
@@ -84,6 +88,7 @@ class TasksMixin:
         task["execution_mode"] = task.get("execution_mode") or ExecutionMode.WEB_QUEUE
         task["watch_id"] = task.get("watch_id") or None
         task["media_types"] = normalize_media_types(task.get("media_types"))
+        task["topic_ids"] = parse_topic_ids(task.get("topic_ids"))
         return task
 
     def list_tasks(

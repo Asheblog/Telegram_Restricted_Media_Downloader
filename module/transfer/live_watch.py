@@ -2,6 +2,7 @@
 from typing import Optional
 
 from module.utils.diagnostics import default_diagnostic
+from module.core.topic_filter import normalize_topic_ids, parse_topic_ids
 from module.domain.archive_naming.source_folders import normalize_archive_title_source
 from module.persistence.transfer_store import TransferStatus
 from module.utils.flag_support import (
@@ -95,6 +96,8 @@ class LiveWatchManager:
             )
         if watch.get("media_types") is not None:
             payload["media_types"] = watch.get("media_types")
+        if watch.get("topic_ids") is not None:
+            payload["topic_ids"] = parse_topic_ids(watch.get("topic_ids"))
         return payload
 
     def persisted_watches(self) -> list:
@@ -122,6 +125,7 @@ class LiveWatchManager:
             status=watch.get("status") or TransferStatus.PENDING,
             error_message=watch.get("error_message"),
             media_types=watch.get("media_types"),
+            topic_ids=watch.get("topic_ids"),
         )
 
     def set_live_watch_status(
@@ -157,13 +161,15 @@ class LiveWatchManager:
                 "archive_title_source": normalize_archive_title_source(
                     previous.get("archive_title_source")
                 ),
+                "topic_ids": parse_topic_ids(previous.get("topic_ids")),
                 "status": TransferStatus.RUNNING,
             }
         for rule in sorted(self.listen_forward_chat):
             parsed = parse_forward_watch_rule(rule)
             watch_id = self.forward_watch_id(rule)
+            previous = watches_by_id.get(watch_id, {})
             watches_by_id[watch_id] = {
-                **watches_by_id.get(watch_id, {}),
+                **previous,
                 "id": watch_id,
                 "type": "forward",
                 "source_link": parsed.get("source_link"),
@@ -174,6 +180,7 @@ class LiveWatchManager:
                 "archive_title_source": normalize_archive_title_source(
                     parsed.get("archive_title_source")
                 ),
+                "topic_ids": parsed.get("topic_ids") if parsed.get("topic_ids") is not None else parse_topic_ids(previous.get("topic_ids")),
                 "status": TransferStatus.RUNNING,
             }
         running_ids = set(watches_by_id)
@@ -251,6 +258,7 @@ class LiveWatchManager:
                 bool(payload.get("resolve_deep_link")),
                 bool(payload.get("archive_by_author")),
                 normalize_archive_title_source(payload.get("archive_title_source")),
+                topic_ids=payload.get("topic_ids"),
             )
             watch_id = f"forward:{rule}"
         else:
@@ -267,6 +275,7 @@ class LiveWatchManager:
 
     def create_watch(self, payload: dict) -> dict:
         watch_type = payload.get("type")
+        topic_ids = normalize_topic_ids(payload.get("topic_ids"))
         if watch_type == "download":
             created = []
             for link in payload.get("source_links") or []:
@@ -285,6 +294,7 @@ class LiveWatchManager:
                         payload.get("archive_title_source")
                     ),
                     "media_types": payload.get("media_types"),
+                    "topic_ids": topic_ids,
                     "status": TransferStatus.PENDING,
                 }
                 watch = self.persist_watch(watch)
@@ -294,6 +304,7 @@ class LiveWatchManager:
                     {
                         "source_link": link,
                         "media_types": payload.get("media_types"),
+                        "topic_ids": topic_ids,
                         "archive_by_author": bool(payload.get("archive_by_author")),
                         "archive_title_source": normalize_archive_title_source(
                             payload.get("archive_title_source")
@@ -321,22 +332,26 @@ class LiveWatchManager:
                 resolve_deep_link,
                 archive_by_author,
                 archive_title_source,
+                topic_ids=topic_ids,
             )
             same_target_exists = any(
                 parse_forward_watch_rule(existing).get("source_link") == source_link
                 and parse_forward_watch_rule(existing).get("target_link") == target_link
+                and parse_forward_watch_rule(existing).get("topic_ids") == topic_ids
                 for existing in self.listen_forward_chat
             )
             same_persisted_exists = any(
                 watch.get("type") == "forward"
                 and watch.get("source_link") == source_link
                 and watch.get("target_link") == target_link
+                and parse_topic_ids(watch.get("topic_ids")) == topic_ids
                 for watch in self.persisted_watches()
             )
             same_pending_exists = any(
                 watch.get("type") == "forward"
                 and watch.get("source_link") == source_link
                 and watch.get("target_link") == target_link
+                and parse_topic_ids(watch.get("topic_ids")) == topic_ids
                 for watch in self.web_pending_watches.values()
             )
             if same_target_exists or same_persisted_exists or same_pending_exists:
@@ -352,6 +367,7 @@ class LiveWatchManager:
                 "archive_title_source": archive_title_source,
                 "comment_delay_minutes": comment_delay_minutes,
                 "media_types": payload.get("media_types"),
+                "topic_ids": topic_ids,
                 "status": TransferStatus.PENDING,
             }
             watch = self.persist_watch(watch)
@@ -367,6 +383,7 @@ class LiveWatchManager:
                     "archive_title_source": archive_title_source,
                     "comment_delay_minutes": comment_delay_minutes,
                     "media_types": payload.get("media_types"),
+                    "topic_ids": topic_ids,
                 },
             )
             return {"watches": [watch]}
@@ -470,6 +487,16 @@ class LiveWatchManager:
             if store:
                 existing = store.get_live_transfer_watch(watch_id)
             media_types = (existing or {}).get("media_types")
+        if "topic_ids" in payload:
+            new_topic_ids = normalize_topic_ids(payload.get("topic_ids"))
+        else:
+            existing = None
+            store = self._transfer_store
+            if store:
+                existing = store.get_live_transfer_watch(watch_id)
+            new_topic_ids = (existing or {}).get("topic_ids")
+            if new_topic_ids is None:
+                new_topic_ids = parsed.get("topic_ids")
         if not new_source:
             new_source = old_source
         if not new_source:
@@ -494,6 +521,7 @@ class LiveWatchManager:
             new_resolve_deep_link,
             new_archive_by_author,
             new_archive_title_source,
+            topic_ids=new_topic_ids,
         )
         # Soft-field-only updates keep the same rule id: persist in place so
         # pending deferred discussion captures (and their due_at) stay intact.
@@ -514,6 +542,7 @@ class LiveWatchManager:
                 "archive_title_source": new_archive_title_source,
                 "comment_delay_minutes": new_comment_delay_minutes,
                 "media_types": media_types,
+                "topic_ids": new_topic_ids,
                 "status": existing.get("status") or TransferStatus.RUNNING,
                 "error_message": existing.get("error_message"),
             }
@@ -536,6 +565,7 @@ class LiveWatchManager:
                 "archive_title_source": new_archive_title_source,
                 "comment_delay_minutes": new_comment_delay_minutes,
                 "media_types": media_types,
+                "topic_ids": new_topic_ids,
             }
         )
 

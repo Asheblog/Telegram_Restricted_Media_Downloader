@@ -110,6 +110,7 @@ class SchemaMixin:
                     'execution_mode': "TEXT NOT NULL DEFAULT 'web_queue'",
                     'watch_id': 'TEXT',
                     'media_types': 'TEXT',
+                    'topic_ids': 'TEXT',
                     'archive_by_author': 'INTEGER NOT NULL DEFAULT 0',
                     'archive_title_source': "TEXT NOT NULL DEFAULT 'auto'",
                 }
@@ -219,6 +220,7 @@ class SchemaMixin:
                     'status': f"TEXT NOT NULL DEFAULT '{TransferStatus.PENDING}'",
                     'error_message': 'TEXT',
                     'media_types': 'TEXT',
+                    'topic_ids': 'TEXT',
                     'archive_by_author': 'INTEGER NOT NULL DEFAULT 0',
                     'archive_title_source': "TEXT NOT NULL DEFAULT 'auto'",
                     'comment_delay_minutes': 'INTEGER',

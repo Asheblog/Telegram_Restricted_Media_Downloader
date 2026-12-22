@@ -38,6 +38,7 @@ def apply_web_safe_user_defaults(config: dict) -> dict:
         config["download_type"] = [
             "video",
             "photo",
+            "live_photo",
             "document",
             "audio",
             "voice",

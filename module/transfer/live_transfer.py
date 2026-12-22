@@ -44,6 +44,8 @@ from module.core.enums import (
     BotButton,
     DownloadType,
 )
+from module.core.topic_filter import message_matches_topic_filter
+from module.utils.telegram_links import extract_info_from_link
 from module.utils.language import _t
 from module.transfer.pikpak_rules import message_has_pikpak_ingestible_media
 from module.domain.archive_naming.source_folders import (
@@ -99,6 +101,22 @@ class LiveTransferService:
         if manager is None and hasattr(host, '_require_watch_manager'):
             manager = host._require_watch_manager()
         return manager
+
+    def _watch_topic_ids(self, watch_id):
+        if not watch_id:
+            return None
+        host = object.__getattribute__(self, '_host')
+        store = getattr(host, 'transfer_store', None)
+        if store is None:
+            return None
+        getter = getattr(store, 'get_live_transfer_watch', None)
+        if not callable(getter):
+            return None
+        watch = getter(watch_id)
+        if not isinstance(watch, dict):
+            return None
+        topic_ids = watch.get('topic_ids')
+        return list(topic_ids) if topic_ids else None
 
     async def _invoke(self, name: str, *args, **kwargs):
         """Prefer host instance monkeypatch; otherwise call local implementation.
@@ -948,9 +966,15 @@ class LiveTransferService:
             if _link not in _listen_chat:
                 try:
                     chat = await self.user.get_chat(_link)
-                    if chat.is_forum:
-                        raise PeerIdInvalid
-                    handler = MessageHandler(_callback, filters=pyrogram.filters.chat(chat.id))
+                    try:
+                        link_topic_id = extract_info_from_link(_link).topic_id
+                    except Exception:
+                        link_topic_id = None
+                    if link_topic_id:
+                        chat_filters = pyrogram.filters.chat(chat.id) & pyrogram.filters.topic(link_topic_id)
+                    else:
+                        chat_filters = pyrogram.filters.chat(chat.id)
+                    handler = MessageHandler(_callback, filters=chat_filters)
                     _listen_chat[_link] = handler
                     self.user.add_handler(handler)
                     return True
@@ -1076,6 +1100,26 @@ class LiveTransferService:
                 source_message_id=message_id,
                 details={'source_link': getattr(message, 'link', None)}
             )
+            watch_topic_ids = self._watch_topic_ids(watch_id)
+            if watch_topic_ids and not message_matches_topic_filter(message, topic_ids=watch_topic_ids):
+                log.info(f'监听下载:消息话题不在过滤范围内,跳过。message_id={getattr(message, "id", "?")}')
+                self._log_system_chain(
+                    category='watch',
+                    stage='topic_filter_reject',
+                    message='监听下载跳过：消息话题不在过滤范围内',
+                    trace_id=trace_id,
+                    watch_id=watch_id,
+                    source_chat_id=origin_chat_id,
+                    source_message_id=message_id,
+                    details={'topic_ids': watch_topic_ids}
+                )
+                if watch_id:
+                    self._record_watch_event(
+                        watch_id, origin_chat_id,
+                        getattr(message, 'id', 0), '', '',
+                        'skipped', '消息话题不在过滤范围内,跳过下载。'
+                    )
+                return
             media_types_override = self._watch_media_types_override(watch_id)
             runtime_filter = self.runtime_message_filter(media_types_override)
             if not runtime_filter.should_pass(message):
@@ -1362,13 +1406,20 @@ class LiveTransferService:
                 _listen_chat_id = _listen_link_meta.get('chat_id')
                 _target_chat_id = _target_link_meta.get('chat_id')
                 if listen_chat_id == _listen_chat_id:
-                    matched = True
                     watch_manager = self._watch_manager()
                     watch_id = (
                         watch_manager.forward_watch_id(m)
                         if watch_manager is not None
                         else f"forward:{m}"
                     )
+                    watch_topic_ids = self._watch_topic_ids(watch_id) or rule.get('topic_ids')
+                    if not message_matches_topic_filter(
+                        message,
+                        link_topic_id=_listen_link_meta.get('topic_id'),
+                        topic_ids=watch_topic_ids,
+                    ):
+                        continue
+                    matched = True
                     resolve_deep_link = bool(rule.get('resolve_deep_link'))
                     self._log_system_chain(
                         category='watch',

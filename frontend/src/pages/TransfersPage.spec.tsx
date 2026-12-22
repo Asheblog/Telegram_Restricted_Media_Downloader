@@ -226,6 +226,7 @@ describe('TransfersPage', () => {
         media_types: {
           video: true,
           photo: true,
+          live_photo: true,
           audio: false,
           document: false,
           voice: false,
@@ -233,9 +234,40 @@ describe('TransfersPage', () => {
           animation: false,
           video_note: false,
         },
+        topic_ids: null,
         start_id: 100,
         end_id: 200,
       });
+    });
+  });
+
+  it('submits deduplicated sorted topic_ids and rejects invalid topic_ids', async () => {
+    const fetchMock = mockFetch((url, init) => {
+      if (url === '/api/tasks' && init.method === 'GET') return jsonResponse(tasksResponse);
+      if (url === '/api/tasks' && init.method === 'POST') return jsonResponse({ task_id: 81 }, 201);
+      return undefined;
+    });
+
+    renderPage(<TransfersPage />);
+    fireEvent.click(screen.getAllByRole('button', { name: /新建转存任务/ })[0]);
+    fireEvent.change(screen.getByLabelText('来源链接'), {
+      target: { value: 'https://t.me/demo_channel' },
+    });
+    const topicInput = screen.getByLabelText('话题 ID 过滤（可选）');
+    fireEvent.change(topicInput, { target: { value: 'abc' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    expect(await screen.findByText('话题 ID 必须是正整数（逗号或空格分隔）')).toBeInTheDocument();
+    expect(topicInput).toHaveAttribute('aria-invalid', 'true');
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+
+    fireEvent.change(topicInput, { target: { value: '42, 1, 42' } });
+    fireEvent.click(screen.getByRole('button', { name: '创建任务' }));
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(
+        ([url, init]) => url === '/api/tasks' && init?.method === 'POST',
+      );
+      expect(post).toBeTruthy();
+      expect(JSON.parse(String(post![1]?.body)).topic_ids).toEqual([1, 42]);
     });
   });
 
@@ -261,6 +293,7 @@ describe('TransfersPage', () => {
       const body = JSON.parse(String(post![1]?.body));
       expect(body.archive_title_source).toBe('auto');
       expect(body.media_types).toBeNull();
+      expect(body.topic_ids).toBeNull();
       expect(body.start_id).toBeNull();
       expect(body.end_id).toBeNull();
     });

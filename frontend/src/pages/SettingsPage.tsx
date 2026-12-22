@@ -35,7 +35,7 @@ import { useI18n, useMessage } from '../contexts/I18nContext';
 
 type SettingsGroup = 'general' | 'concurrency' | 'pikpak' | 'filter' | 'security';
 
-const MEDIA_TYPES = ['video', 'photo', 'audio', 'voice', 'animation', 'document', 'video_note', 'text'];
+const MEDIA_TYPES = ['video', 'photo', 'live_photo', 'audio', 'voice', 'animation', 'document', 'video_note', 'text'];
 
 function getNested(obj: Record<string, unknown>, path: string, fallback: unknown = '') {
   return getSettingValue(obj, path, fallback);

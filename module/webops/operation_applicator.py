@@ -130,6 +130,7 @@ class WebOperationApplicator:
                     bool(watch.get("resolve_deep_link")),
                     bool(watch.get("archive_by_author")),
                     normalize_archive_title_source(watch.get("archive_title_source")),
+                    topic_ids=watch.get("topic_ids"),
                 )
                 if rule in forward_chat:
                     continue

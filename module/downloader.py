@@ -1046,7 +1046,8 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
             compare_size: Union[int, None] = None,  # 不为None时,将通过大小比对判断是否为完整文件。
             progress_timeout_seconds: Optional[float] = 120,
             max_stall_retries: int = 3,
-            transfer_task_id: Optional[int] = None
+            transfer_task_id: Optional[int] = None,
+            download_type: Optional[str] = None
     ) -> str:
         if transfer_task_id and not self.should_continue_web_transfer_task(int(transfer_task_id)):
             raise asyncio.CancelledError()
@@ -1117,7 +1118,17 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
             while True:
                 stream = None
                 try:
-                    stream = self.app.client.stream_media(message=message, offset=skip_chunks)
+                    if download_type is not None:
+                        try:
+                            stream = self.app.client.stream_media(
+                                message=message,
+                                offset=skip_chunks,
+                                download_type=download_type,
+                            )
+                        except TypeError:
+                            stream = self.app.client.stream_media(message=message, offset=skip_chunks)
+                    else:
+                        stream = self.app.client.stream_media(message=message, offset=skip_chunks)
                     while True:
                         if transfer_task_id and not self.should_continue_web_transfer_task(int(transfer_task_id)):
                             raise asyncio.CancelledError()
@@ -1458,7 +1469,8 @@ class TelegramRestrictedMediaDownloader(TrmdCompositionRoot, WebOperationsMixin,
                                 int(task_with_upload.get('task_id'))
                                 if isinstance(task_with_upload, dict) and task_with_upload.get('task_id') is not None
                                 else None
-                            )
+                            ),
+                            download_type=valid_dtype
                         )
                     )
                     self._register_transfer_download_task(task_with_upload, _task)

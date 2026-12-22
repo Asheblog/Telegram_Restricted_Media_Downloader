@@ -37,6 +37,7 @@ export interface TaskModel {
   target_profile: string;
   start_id: number | null;
   end_id: number | null;
+  topic_ids?: number[] | null;
   include_comment: boolean;
   resolve_deep_link: boolean;
   archive_by_author: boolean;
@@ -126,6 +127,7 @@ export interface WatchModel {
   archive_title_source?: string;
   comment_delay_minutes?: number | null;
   media_types?: string[] | null;
+  topic_ids?: number[] | null;
   status: string;
   error_message?: string | null;
   created_at?: string;
@@ -287,6 +289,10 @@ export interface AuthStatusResponse {
   code_type?: string;
   error?: string | null;
   user?: string | null;
+  qr_url?: string;
+  qr_image?: string;
+  auth_mode?: 'phone' | 'qr' | string;
+  qr_expires_at?: number | null;
 }
 
 export interface PikPakAccountModel {

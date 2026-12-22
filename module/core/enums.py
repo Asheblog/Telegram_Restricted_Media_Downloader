@@ -37,6 +37,7 @@ class Link:
 class DownloadType:
     VIDEO: str = 'video'
     PHOTO: str = 'photo'
+    LIVE_PHOTO: str = 'live_photo'
     DOCUMENT: str = 'document'
     AUDIO: str = 'audio'
     VOICE: str = 'voice'

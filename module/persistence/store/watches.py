@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 
 from module.core.archive_title_source import normalize_archive_title_source
 from module.core.media_types import normalize_media_types, serialize_media_types
+from module.core.topic_filter import parse_topic_ids, serialize_topic_ids
 from module.persistence.store.status import TransferStatus
 
 
@@ -26,6 +27,7 @@ class WatchesMixin:
         delay = watch.get("comment_delay_minutes")
         watch["comment_delay_minutes"] = int(delay) if delay is not None else None
         watch["media_types"] = normalize_media_types(watch.get("media_types"))
+        watch["topic_ids"] = parse_topic_ids(watch.get("topic_ids"))
         return watch
 
     def upsert_live_transfer_watch(
@@ -42,9 +44,11 @@ class WatchesMixin:
         status: str = TransferStatus.PENDING,
         error_message: Optional[str] = None,
         media_types: Optional[dict] = None,
+        topic_ids: Optional[list[int]] = None,
     ) -> Dict[str, Any]:
         now = self.utc_now()
         media_types_json = serialize_media_types(media_types)
+        topic_ids_json = serialize_topic_ids(topic_ids)
         delay_value = (
             None if comment_delay_minutes is None else int(comment_delay_minutes)
         )
@@ -53,9 +57,9 @@ class WatchesMixin:
                 """
                 INSERT INTO live_transfer_watches (
                     id, type, source_link, target_link, include_comment, resolve_deep_link,
-                    archive_by_author, archive_title_source, comment_delay_minutes, media_types, status, error_message,
+                    archive_by_author, archive_title_source, comment_delay_minutes, media_types, topic_ids, status, error_message,
                     created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     type = excluded.type,
                     source_link = excluded.source_link,
@@ -66,6 +70,7 @@ class WatchesMixin:
                     archive_title_source = excluded.archive_title_source,
                     comment_delay_minutes = excluded.comment_delay_minutes,
                     media_types = excluded.media_types,
+                    topic_ids = excluded.topic_ids,
                     status = excluded.status,
                     error_message = excluded.error_message,
                     updated_at = excluded.updated_at
@@ -81,6 +86,7 @@ class WatchesMixin:
                     normalize_archive_title_source(archive_title_source),
                     delay_value,
                     media_types_json,
+                    topic_ids_json,
                     status,
                     error_message,
                     now,
@@ -100,6 +106,7 @@ class WatchesMixin:
             ),
             "comment_delay_minutes": delay_value,
             "media_types": normalize_media_types(media_types),
+            "topic_ids": parse_topic_ids(topic_ids),
             "status": status,
             "error_message": error_message,
             "created_at": now,

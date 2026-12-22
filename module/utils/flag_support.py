@@ -22,6 +22,8 @@ ARCHIVE_BY_AUTHOR_FLAGS = {"--archive-by-author", "--archive_by_author"}
 
 ARCHIVE_TITLE_SOURCE_PREFIXES = ("--archive-title-source=", "--archive_title_source=")
 
+TOPIC_IDS_PREFIXES = ("--topic-ids=", "--topic_ids=")
+
 
 def safe_index(lst: list, index: int, default=None):
     try:
@@ -63,6 +65,30 @@ def split_archive_by_author_flag(args: list) -> Tuple[list, bool]:
     return clean_args, archive_by_author
 
 
+def split_topic_ids_flag(args: list) -> Tuple[list, list]:
+    from module.core.topic_filter import normalize_topic_ids
+
+    topic_ids = None
+    clean_args = []
+    for arg in args:
+        lowered = str(arg).strip().lower()
+        matched = False
+        for prefix in TOPIC_IDS_PREFIXES:
+            if lowered.startswith(prefix):
+                raw_value = str(arg).strip()[len(prefix):]
+                try:
+                    parsed = normalize_topic_ids(raw_value)
+                except ValueError:
+                    parsed = None
+                if parsed:
+                    topic_ids = parsed
+                matched = True
+                break
+        if not matched:
+            clean_args.append(arg)
+    return clean_args, topic_ids or []
+
+
 def split_archive_title_source_flag(args: list) -> Tuple[list, str]:
     from module.domain.archive_naming.source_folders import (
         normalize_archive_title_source,
@@ -93,11 +119,13 @@ def make_forward_watch_rule(
     resolve_deep_link: bool = False,
     archive_by_author: bool = False,
     archive_title_source: str = "auto",
+    topic_ids=None,
 ) -> str:
     from module.domain.archive_naming.source_folders import (
         normalize_archive_title_source,
         ARCHIVE_TITLE_SOURCE_AUTO,
     )
+    from module.core.topic_filter import parse_topic_ids
 
     rule = f"{source_link} {target_link}"
     if include_comment:
@@ -109,6 +137,9 @@ def make_forward_watch_rule(
     title_source = normalize_archive_title_source(archive_title_source)
     if title_source != ARCHIVE_TITLE_SOURCE_AUTO:
         rule += f" --archive-title-source={title_source}"
+    parsed_topics = parse_topic_ids(topic_ids)
+    if parsed_topics:
+        rule += " --topic-ids=" + ",".join(str(item) for item in parsed_topics)
     return rule
 
 
@@ -117,6 +148,7 @@ def parse_forward_watch_rule(rule: str) -> dict:
     args, resolve_deep_link = split_resolve_deep_link_flag(args)
     args, archive_by_author = split_archive_by_author_flag(args)
     args, archive_title_source = split_archive_title_source_flag(args)
+    args, topic_ids = split_topic_ids_flag(args)
     return {
         "source_link": safe_index(args, 0, ""),
         "target_link": safe_index(args, 1, ""),
@@ -124,4 +156,5 @@ def parse_forward_watch_rule(rule: str) -> dict:
         "resolve_deep_link": resolve_deep_link,
         "archive_by_author": archive_by_author,
         "archive_title_source": archive_title_source,
+        "topic_ids": topic_ids or None,
     }

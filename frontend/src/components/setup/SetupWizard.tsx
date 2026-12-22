@@ -5,9 +5,11 @@ import { api, ApiError } from '../../api/client';
 import type { AuthStatusResponse, RcloneTestResponse, SetupStatusResponse } from '../../api/types';
 import { Button, Card, Input, useToast } from '../ui';
 import { formatPhoneHint } from '../../lib/format';
+import { useI18n } from '../../contexts/I18nContext';
 
 export function SetupWizard({ status }: { status: SetupStatusResponse }) {
   const { notify } = useToast();
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -302,10 +304,44 @@ export function SetupWizard({ status }: { status: SetupStatusResponse }) {
                   正在连接 Telegram，准备登录流程中…
                   {authState.message && <div className="mt-1 text-primary">{authState.message}</div>}
                 </div>
+              ) : authState.step === 'qr' ? (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-center rounded-[8px] bg-white p-3 border border-line-subtle">
+                    {authState.qr_image ? (
+                      <img
+                        src={authState.qr_image}
+                        alt="Telegram QR Login"
+                        className="w-[220px] h-[220px] block"
+                      />
+                    ) : (
+                      <div className="py-16 text-[13px] text-secondary">{t('authQrExpired')}</div>
+                    )}
+                  </div>
+                  <div className="text-center space-y-1">
+                    <div className="text-[13px] font-medium text-primary">{t('authQrWaiting')}</div>
+                    <div className="text-[12px] text-muted">{t('authQrHint')}</div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <Button
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void submitTelegramAuth('qr', { action: 'refresh_qr', mode: 'qr' })}
+                    >
+                      {t('authQrRefresh')}
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void submitTelegramAuth('qr', { mode: 'phone' })}
+                    >
+                      {t('authQrUsePhone')}
+                    </Button>
+                  </div>
+                </div>
               ) : authState.step === 'phone' ? (
                 <div className="space-y-3">
                   <div className="space-y-1.5">
-                    <label className="text-[12px] text-secondary">电话号码（国际格式）</label>
+                    <label className="text-[12px] text-secondary">{t('authModePhone')} · 电话号码（国际格式）</label>
                     <Input
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
@@ -315,7 +351,14 @@ export function SetupWizard({ status }: { status: SetupStatusResponse }) {
                       必须以「+地区号」开头，如中国 +86、美国 +1、英国 +44（不要加空格或括号）
                     </div>
                   </div>
-                  <div className="flex justify-end">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Button
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void submitTelegramAuth('phone', { mode: 'qr' })}
+                    >
+                      {t('authQrUseQr')}
+                    </Button>
                     <Button
                       variant="primary"
                       disabled={busy}
@@ -331,6 +374,7 @@ export function SetupWizard({ status }: { status: SetupStatusResponse }) {
                       发送验证码
                     </Button>
                   </div>
+                  <div className="text-[12px] text-muted">{t('authQrAltTip')}</div>
                 </div>
               ) : authState.step === 'code' || authState.step === 'email_code' ? (
                 <div className="space-y-3">

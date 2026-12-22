@@ -3,12 +3,15 @@ import {
   PartialWatchCreateError,
   buildWatchPayload,
   createWatchesOneByOne,
+  formatTopicIdsFormValue,
   mediaTypesPayload,
   mediaTypesState,
   normalizeCommentDelayFormValue,
+  parseTopicIdsInput,
   preservedWatchFields,
   hydrateWatchMediaTypes,
   validateCommentDelay,
+  validateTopicIds,
   validateWatchForm,
   watchDisplayCounts,
   watchMediaTypeOptions,
@@ -155,5 +158,32 @@ describe('Watches page helpers', () => {
       target_link: 'https://t.me/c',
       source_link: 'https://t.me/a',
     });
+  });
+
+  it('parses, validates, formats, and serializes watch topic_ids', () => {
+    expect(parseTopicIdsInput('')).toBeNull();
+    expect(parseTopicIdsInput('20, 10, 20')).toEqual([10, 20]);
+    expect(parseTopicIdsInput('1 2，3')).toEqual([1, 2, 3]);
+    expect(parseTopicIdsInput('abc')).toBeNull();
+    expect(parseTopicIdsInput('0')).toBeNull();
+    expect(validateTopicIds('10, 20')).toBeNull();
+    expect(validateTopicIds('10, bad')).toContain('正整数');
+    expect(formatTopicIdsFormValue([10, 20])).toBe('10, 20');
+    expect(formatTopicIdsFormValue(null)).toBe('');
+
+    const payload = buildWatchPayload({
+      formType: 'forward',
+      sourceLink: 'https://t.me/a',
+      sourceLinks: ['https://t.me/a'],
+      targetLink: 'https://t.me/b',
+      includeComment: false,
+      resolveDeepLink: false,
+      archiveByAuthor: false,
+      archiveTitleSource: 'auto',
+      commentDelay: '',
+      mediaTypes: mediaTypesState(null, ['video']),
+      topicIds: '20, 10',
+    });
+    expect(payload.topic_ids).toEqual([10, 20]);
   });
 });

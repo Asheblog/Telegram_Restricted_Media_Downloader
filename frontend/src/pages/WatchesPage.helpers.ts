@@ -154,6 +154,7 @@ export function hydrateWatchMediaTypes(
 export const FALLBACK_MEDIA_TYPE_VALUES = [
   'video',
   'photo',
+  'live_photo',
   'audio',
   'document',
   'voice',
@@ -203,6 +204,7 @@ export interface WatchFormPayloadInput {
   archiveTitleSource: string;
   commentDelay: string;
   mediaTypes: MediaTypesState;
+  topicIds?: string;
 }
 
 export function watchDisplayCounts(watch: {
@@ -236,6 +238,9 @@ export function buildWatchPayload(input: WatchFormPayloadInput): Record<string, 
     archive_title_source: input.archiveTitleSource,
     media_types: mediaTypesPayload(input.mediaTypes),
   };
+  if (input.topicIds !== undefined) {
+    payload.topic_ids = parseTopicIdsInput(input.topicIds);
+  }
   if (!isDownload) {
     payload.target_link = input.targetLink;
     payload.include_comment = input.includeComment;
@@ -244,6 +249,39 @@ export function buildWatchPayload(input: WatchFormPayloadInput): Record<string, 
       parsedDelay !== null && Number.isFinite(parsedDelay) ? parsedDelay : null;
   }
   return payload;
+}
+
+export function parseTopicIdsInput(raw: string): number[] | null {
+  const tokens = raw.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+  if (!tokens.length) return null;
+  const values = new Set<number>();
+  for (const token of tokens) {
+    if (!/^\d+$/.test(token)) return null;
+    const parsed = Number(token);
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) return null;
+    values.add(parsed);
+  }
+  return Array.from(values).sort((a, b) => a - b);
+}
+
+export function validateTopicIds(raw: string, lang: Lang = 'zh'): string | null {
+  const text = raw.trim();
+  if (!text) return null;
+  const tokens = text.split(/[,，\s]+/).filter(Boolean);
+  for (const token of tokens) {
+    if (!/^\d+$/.test(token)) return watchCopy(lang, 'invalidTopicIds');
+    const parsed = Number(token);
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) return watchCopy(lang, 'invalidTopicIds');
+  }
+  return null;
+}
+
+export function formatTopicIdsFormValue(value: unknown): string {
+  if (!Array.isArray(value)) return '';
+  return value
+    .map((item) => Number(item))
+    .filter((item) => Number.isInteger(item) && item > 0)
+    .join(', ');
 }
 
 export function validateWatchForm(

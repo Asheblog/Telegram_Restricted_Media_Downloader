@@ -144,6 +144,8 @@ class Application(UserConfig, StatisticalTable):
             file_name: str = dt.get_video_filename()
         elif dtype == DownloadType.PHOTO:
             file_name: str = dt.get_photo_filename()
+        elif dtype == DownloadType.LIVE_PHOTO:
+            file_name: str = dt.get_live_photo_filename()
         elif dtype == DownloadType.DOCUMENT:
             file_name: str = dt.get_document_filename()
         elif dtype in (DownloadType.AUDIO, DownloadType.VOICE, DownloadType.ANIMATION):
@@ -173,6 +175,7 @@ class Application(UserConfig, StatisticalTable):
     ):
         type_to_success = {
             DownloadType.PHOTO: self.success_photo,
+            DownloadType.LIVE_PHOTO: self.success_live_photo,
             DownloadType.VIDEO: self.success_video,
             DownloadType.DOCUMENT: self.success_document,
             DownloadType.AUDIO: self.success_audio,
@@ -183,6 +186,7 @@ class Application(UserConfig, StatisticalTable):
 
         type_to_failure = {
             DownloadType.PHOTO: self.failure_photo,
+            DownloadType.LIVE_PHOTO: self.failure_live_photo,
             DownloadType.VIDEO: self.failure_video,
             DownloadType.DOCUMENT: self.failure_document,
             DownloadType.AUDIO: self.failure_audio,
@@ -193,6 +197,7 @@ class Application(UserConfig, StatisticalTable):
 
         type_to_skip = {
             DownloadType.PHOTO: self.skip_photo,
+            DownloadType.LIVE_PHOTO: self.skip_live_photo,
             DownloadType.VIDEO: self.skip_video,
             DownloadType.DOCUMENT: self.skip_document,
             DownloadType.AUDIO: self.skip_audio,
@@ -217,7 +222,11 @@ class Application(UserConfig, StatisticalTable):
     @on_record
     def get_file_type(self, *args) -> str:
         message, file_name, download_type = args
+        if getattr(message, 'live_photo', None):
+            return DownloadType.LIVE_PHOTO
         for i in DownloadType():
+            if i == DownloadType.LIVE_PHOTO:
+                continue
             if getattr(message, i):
                 download_type = i
         return download_type if download_type else "unknown_type"
@@ -381,6 +390,17 @@ class DownloadFileName:
             getattr(media_object, "file_unique_id", "None"),
             extension,
         )
+
+    def get_live_photo_filename(self) -> str:
+        """处理实况图片（live_photo）动态部分文件名，统一保存为 .mov。"""
+        title_filename = self.build_message_title_filename("mov")
+        if title_filename:
+            return title_filename
+        media_object = getattr(self.message, "live_photo", None)
+        unique_id = getattr(media_object, "file_unique_id", None) or getattr(
+            self.message, "id", "None"
+        )
+        return f"{self.resolve_message_id()} - {unique_id}.mov"
 
     def get_document_filename(self):
         """处理文档文件的文件名。"""

@@ -9,6 +9,7 @@ from module import log
 from module.domain.archive_naming.source_folders import normalize_archive_title_source
 from module.persistence.transfer_store import TransferStatus
 from module.utils.flag_support import make_forward_watch_rule
+from module.utils.telegram_links import extract_info_from_link
 from module.utils.util import parse_link
 
 
@@ -56,12 +57,21 @@ class LiveWatchApplicator:
                 LiveWatchApplicator._set_live_watch_status(host,watch_id, TransferStatus.RUNNING)
                 host.web_pending_watches.pop(watch_id, None)
                 return
-            chat = await user_client.get_chat(link)
-            if getattr(chat, 'is_forum', False):
-                raise PeerIdInvalid
-            handler = MessageHandler(host.listen_download, filters=pyrogram.filters.chat(chat.id))
+            try:
+                chat = await user_client.get_chat(link)
+                chat_id = chat.id
+                topic_id = None
+            except PeerIdInvalid:
+                meta = await parse_link(client=host.app.client, link=link)
+                chat_id = meta.get('chat_id')
+                topic_id = meta.get('topic_id')
+            if topic_id:
+                chat_filters = pyrogram.filters.chat(chat_id) & pyrogram.filters.topic(topic_id)
+            else:
+                chat_filters = pyrogram.filters.chat(chat_id)
+            handler = MessageHandler(host.listen_download, filters=chat_filters)
             host.listen_download_chat[link] = handler
-            host.watch_manager._download_chat_watch_id[str(chat.id)] = watch_id
+            host.watch_manager._download_chat_watch_id[str(chat_id)] = watch_id
             user_client.add_handler(handler)
             host.web_watch_handler_clients[watch_id] = user_client
             LiveWatchApplicator._set_live_watch_status(host,watch_id, TransferStatus.RUNNING)
@@ -87,16 +97,22 @@ class LiveWatchApplicator:
                 host.web_pending_watches.pop(watch_id, None)
                 return
             try:
+                topic_id = extract_info_from_link(source_link).topic_id
+            except Exception:
+                topic_id = None
+            try:
                 chat = await user_client.get_chat(source_link)
-                if getattr(chat, 'is_forum', False):
-                    raise PeerIdInvalid
-                filters = pyrogram.filters.chat(chat.id)
+                chat_id = chat.id
             except PeerIdInvalid:
                 meta = await parse_link(client=host.app.client, link=source_link)
-                topic_id = meta.get('topic_id')
+                topic_id = meta.get('topic_id') or topic_id
                 chat_id = meta.get('chat_id')
-                filters = pyrogram.filters.chat(chat_id) & pyrogram.filters.topic(topic_id) if topic_id else pyrogram.filters.chat(chat_id)
-            handler = MessageHandler(host.listen_forward, filters=filters)
+            chat_filters = (
+                pyrogram.filters.chat(chat_id) & pyrogram.filters.topic(topic_id)
+                if topic_id
+                else pyrogram.filters.chat(chat_id)
+            )
+            handler = MessageHandler(host.listen_forward, filters=chat_filters)
             host.listen_forward_chat[rule] = handler
             user_client.add_handler(handler)
             host.web_watch_handler_clients[watch_id] = user_client

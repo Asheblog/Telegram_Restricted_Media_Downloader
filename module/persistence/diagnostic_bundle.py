@@ -45,7 +45,7 @@ def message_summary(message: Any) -> dict:
     if message is None:
         return {'present': False}
     media_fields = (
-        'video', 'photo', 'document', 'audio', 'voice',
+        'video', 'photo', 'live_photo', 'document', 'audio', 'voice',
         'animation', 'video_note', 'text', 'caption',
     )
     summary = {

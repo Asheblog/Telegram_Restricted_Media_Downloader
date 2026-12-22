@@ -6,7 +6,7 @@ import json
 from typing import Any, Optional
 
 MEDIA_TYPES = (
-    'video', 'photo', 'audio', 'document',
+    'video', 'photo', 'live_photo', 'audio', 'document',
     'voice', 'text', 'animation', 'video_note',
 )
 
@@ -64,6 +64,28 @@ def media_types_to_download_type_list(media_types: Any) -> list[str]:
     return [t for t in DOWNLOAD_MEDIA_TYPES if allowed.get(t)]
 
 
+def resolve_message_media_dtype(message: Any, media_types: Any = None) -> Optional[str]:
+    """Resolve the effective media dtype for a message under an allowlist.
+
+    When a ``live_photo`` message is present:
+    - if ``live_photo`` is allowed -> ``'live_photo'`` (save ``.mov`` video part)
+    - else if ``photo`` is allowed -> ``'photo'`` (fallback to static photo)
+    """
+    if message is None:
+        return None
+    allowed = resolve_allowed_media_types(media_types) if media_types is not None else dict(MEDIA_TYPES_DEFAULT)
+    if getattr(message, 'live_photo', None) is not None:
+        if allowed.get('live_photo', True):
+            return 'live_photo'
+        if allowed.get('photo', False):
+            return 'photo'
+        return None
+    for dtype in MEDIA_TYPES:
+        if allowed.get(dtype) and getattr(message, dtype, None):
+            return dtype
+    return None
+
+
 def matches_allowlist(message: Any, media_types: Any) -> bool:
     """消息媒体类型是否命中允许列表。
 
@@ -74,6 +96,9 @@ def matches_allowlist(message: Any, media_types: Any) -> bool:
     """
     if not media_types:
         return True  # 未配置则通过
+    if getattr(message, 'live_photo', None) is not None:
+        if media_types.get('live_photo', False) or media_types.get('photo', False):
+            return True
     for dtype, is_allowed in media_types.items():
         if is_allowed and getattr(message, dtype, None):
             return True

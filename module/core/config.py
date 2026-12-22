@@ -711,6 +711,7 @@ class GlobalConfig(BaseConfig):
         "forward_type": {
             "video": True,
             "photo": True,
+            "live_photo": True,
             "audio": True,
             "document": True,
             "voice": True,
@@ -723,6 +724,7 @@ class GlobalConfig(BaseConfig):
             "media_types": {
                 "video": True,
                 "photo": True,
+                "live_photo": True,
                 "audio": True,
                 "document": True,
                 "voice": True,

@@ -65,6 +65,7 @@ class AuthProvider:
 
     STEP_PENDING = "pending"
     STEP_PHONE = "phone"
+    STEP_QR = "qr"
     STEP_CODE = "code"
     STEP_PASSWORD = "password"
     STEP_RECOVERY_CODE = "recovery_code"
@@ -80,23 +81,48 @@ class AuthProvider:
         self.code_type: str = ""
         self.error: Optional[str] = None
         self.user_info: Optional[str] = None
+        self.qr_url: str = ""
+        self.qr_image: str = ""
+        self.auth_mode: str = "phone"
+        self.qr_expires_at: Optional[float] = None
         self._lock = threading.Lock()
-        self._event = threading.Event()
+        self._cond = threading.Condition(self._lock)
+        self._wait_gen: int = 0
         self._input_value: Optional[dict] = None
 
-    def wait_for_input(self) -> dict:
-        self._event.clear()
-        self._event.wait()
-        with self._lock:
-            val = self._input_value or {}
+    def current_wait_generation(self) -> int:
+        with self._cond:
+            return self._wait_gen
+
+    def cancel_waiters(self) -> None:
+        with self._cond:
+            self._wait_gen += 1
+            self._cond.notify_all()
+
+    def wait_for_input(
+        self,
+        timeout: Optional[float] = None,
+        *,
+        generation: Optional[int] = None,
+    ) -> Optional[dict]:
+        with self._cond:
+            if generation is not None and self._wait_gen != generation:
+                return None
+            if self._input_value is None:
+                self._cond.wait(timeout=timeout)
+            if generation is not None and self._wait_gen != generation:
+                return None
+            if self._input_value is None:
+                return None
+            val = self._input_value
             self._input_value = None
-        return val
+            return val
 
     def submit(self, value: dict) -> None:
-        with self._lock:
+        with self._cond:
             self._input_value = value
             self.error = None
-        self._event.set()
+            self._cond.notify_all()
 
     def set_step(
         self, step: str, message: str = "", hint: str = "", code_type: str = ""
@@ -106,6 +132,31 @@ class AuthProvider:
             self.message = message
             self.hint = hint
             self.code_type = code_type or step
+            if step == self.STEP_QR:
+                self.auth_mode = "qr"
+            elif step in (self.STEP_PHONE, self.STEP_CODE, self.STEP_EMAIL_CODE, self.STEP_DONE):
+                self.auth_mode = "phone"
+                self.qr_url = ""
+                self.qr_image = ""
+                self.qr_expires_at = None
+
+    def set_qr(
+        self,
+        url: str,
+        image_data_url: str,
+        message: str = "",
+        expires_at: Optional[float] = None,
+    ):
+        with self._lock:
+            self.step = self.STEP_QR
+            self.auth_mode = "qr"
+            self.qr_url = str(url or "")
+            self.qr_image = str(image_data_url or "")
+            self.qr_expires_at = expires_at
+            self.message = message
+            self.hint = ""
+            self.code_type = self.STEP_QR
+            self.error = None
 
     def set_error(self, error: str):
         with self._lock:
@@ -117,6 +168,9 @@ class AuthProvider:
             self.step = self.STEP_DONE
             self.user_info = user_info
             self.error = None
+            self.qr_url = ""
+            self.qr_image = ""
+            self.qr_expires_at = None
 
     def get_state(self) -> dict:
         with self._lock:
@@ -127,6 +181,10 @@ class AuthProvider:
                 "code_type": self.code_type,
                 "error": self.error,
                 "user": self.user_info,
+                "qr_url": self.qr_url,
+                "qr_image": self.qr_image,
+                "auth_mode": self.auth_mode,
+                "qr_expires_at": self.qr_expires_at,
             }
 
 
@@ -499,8 +557,17 @@ class WebUiServer:
                     HTTPStatus.BAD_REQUEST,
                 )
         from module.core.media_types import parse_media_types_payload
+        from module.core.topic_filter import normalize_topic_ids
 
         media_types = parse_media_types_payload(payload.get("media_types"))
+        try:
+            topic_ids = normalize_topic_ids(payload.get("topic_ids"))
+        except ValueError:
+            raise WebUiApiError(
+                "invalid_topic_ids",
+                "Topic IDs must be positive integers.",
+                HTTPStatus.BAD_REQUEST,
+            )
         task_id = self.store.create_task(
             source_link=source_link,
             target_link=target_link,
@@ -512,6 +579,7 @@ class WebUiServer:
             archive_by_author=archive_by_author,
             archive_title_source=archive_title_source,
             media_types=media_types,
+            topic_ids=topic_ids,
         )
         if self.task_submitter:
             self.task_submitter(task_id)
@@ -570,6 +638,17 @@ class WebUiServer:
                 "Watch type must be download or forward.",
                 HTTPStatus.BAD_REQUEST,
             )
+        from module.core.media_types import parse_media_types_payload
+        from module.core.topic_filter import normalize_topic_ids
+
+        try:
+            topic_ids = normalize_topic_ids(payload.get("topic_ids"))
+        except ValueError:
+            raise WebUiApiError(
+                "invalid_topic_ids",
+                "Topic IDs must be positive integers.",
+                HTTPStatus.BAD_REQUEST,
+            )
         if watch_type == "download":
             source_links = payload.get("source_links")
             if isinstance(source_links, str):
@@ -583,8 +662,6 @@ class WebUiServer:
                     "At least one source link is required.",
                     HTTPStatus.BAD_REQUEST,
                 )
-            from module.core.media_types import parse_media_types_payload
-
             for link in source_links:
                 if not link.startswith("https://t.me/"):
                     raise WebUiApiError(
@@ -600,10 +677,9 @@ class WebUiServer:
                     payload.get("archive_title_source")
                 ),
                 "media_types": parse_media_types_payload(payload.get("media_types")),
+                "topic_ids": topic_ids,
             }
         else:
-            from module.core.media_types import parse_media_types_payload
-
             source_link = str(payload.get("source_link") or "").strip()
             target_link = str(payload.get("target_link") or "").strip()
             include_comment = bool(payload.get("include_comment"))
@@ -661,6 +737,7 @@ class WebUiServer:
                 "archive_title_source": archive_title_source,
                 "comment_delay_minutes": comment_delay_minutes,
                 "media_types": parse_media_types_payload(payload.get("media_types")),
+                "topic_ids": topic_ids,
             }
         create_watch = self._operation("create_watch")
         if create_watch:
@@ -692,6 +769,7 @@ class WebUiServer:
                 "invalid_payload", "Invalid payload.", HTTPStatus.BAD_REQUEST
             )
         from module.core.media_types import parse_media_types_payload
+        from module.core.topic_filter import normalize_topic_ids
         from module.transfer.comment_delay import (
             normalize_optional_comment_delay_minutes,
         )
@@ -705,6 +783,15 @@ class WebUiServer:
         }
         if "media_types" in payload:
             payload["media_types"] = parse_media_types_payload(payload["media_types"])
+        if "topic_ids" in payload:
+            try:
+                payload["topic_ids"] = normalize_topic_ids(payload["topic_ids"])
+            except ValueError:
+                raise WebUiApiError(
+                    "invalid_topic_ids",
+                    "Topic IDs must be positive integers.",
+                    HTTPStatus.BAD_REQUEST,
+                )
         if "comment_delay_minutes" in payload:
             try:
                 payload["comment_delay_minutes"] = (

@@ -160,6 +160,13 @@ export const DICT: Record<string, I18nEntry> = {
   endIdLabel: { zh: '结束消息 ID（可选）', en: 'End message ID (optional)' },
   startIdPlaceholder: { zh: '留空自动检测', en: 'Auto-detect if empty' },
   endIdPlaceholder: { zh: '与起始 ID 配对', en: 'Pair with start ID' },
+  topicIdsLabel: { zh: '话题 ID 过滤（可选）', en: 'Topic IDs (optional)' },
+  topicIdsPlaceholder: { zh: '如 1, 42 或留空', en: 'e.g. 1, 42 or leave empty' },
+  topicIdsHint: {
+    zh: '仅转存这些论坛话题中的消息（逗号或空格分隔正整数；General 话题 ID 为 1）。',
+    en: 'Only transfer messages inside these forum topics (positive integers separated by commas or spaces; General topic is 1).',
+  },
+  topicIdsInvalid: { zh: '话题 ID 必须是正整数（逗号或空格分隔）', en: 'Topic IDs must be positive integers separated by commas or spaces' },
   transferRangeStartPair: { zh: '起始消息 ID 必须与结束消息 ID 同时填写', en: 'Start message ID and end message ID must be filled together' },
   transferRangeEndPair: { zh: '结束消息 ID 必须与起始消息 ID 同时填写', en: 'End message ID and start message ID must be filled together' },
   transferRangeStartPositive: { zh: '起始消息 ID 必须是正整数', en: 'Start message ID must be a positive integer' },
@@ -192,6 +199,7 @@ export const DICT: Record<string, I18nEntry> = {
   },
   mediaTypeVideo: { zh: '视频', en: 'Video' },
   mediaTypePhoto: { zh: '图片', en: 'Photo' },
+  mediaTypeLivePhoto: { zh: '实况图片', en: 'Live Photo' },
   mediaTypeAudio: { zh: '音频', en: 'Audio' },
   mediaTypeDocument: { zh: '文件', en: 'Document' },
   mediaTypeVoice: { zh: '语音', en: 'Voice' },
@@ -506,8 +514,8 @@ export const DICT: Record<string, I18nEntry> = {
   settingsCredentialsTitle: { zh: 'Telegram 凭证与 Bot Token', en: 'Telegram Credentials & Bot Token' },
   settingsReloginSummary: { zh: '如何重新登录 Telegram', en: 'How to sign in to Telegram again' },
   settingsReloginDesc: {
-    zh: '停止服务，备份后移走 sessions 目录中的会话文件，再重启服务并在初始化向导中登录。',
-    en: 'Stop the service, back up and move the session files out of the sessions directory, then restart and sign in through the setup wizard.',
+    zh: '停止服务，备份后移走 sessions 目录中的会话文件，再重启服务并在初始化向导中使用手机号或二维码扫码登录。',
+    en: 'Stop the service, back up and move the session files out of the sessions directory, then restart and sign in via phone or QR code in the setup wizard.',
   },
   settingsBotTokenLabel: { zh: 'Bot Token（可选）', en: 'Bot Token (optional)' },
   settingsSecretConfigured: { zh: '已配置（留空保持不变）', en: 'Configured (leave blank to keep)' },
@@ -534,6 +542,18 @@ export const DICT: Record<string, I18nEntry> = {
   settingsBuildInfo: { zh: '版本', en: 'Version' },
   settingsBuildCommit: { zh: '提交', en: 'Commit' },
   settingsBuildTime: { zh: '构建时间', en: 'Built at' },
+  authModePhone: { zh: '手机号登录', en: 'Phone Login' },
+  authModeQr: { zh: '扫码登录', en: 'QR Login' },
+  authQrHint: {
+    zh: '请使用 Telegram 手机端扫码：设置 → 设备 → 关联桌面设备',
+    en: 'Scan with Telegram mobile app: Settings → Devices → Link Desktop Device',
+  },
+  authQrWaiting: { zh: '等待扫码确认…', en: 'Waiting for QR scan confirmation…' },
+  authQrRefresh: { zh: '刷新二维码', en: 'Refresh QR' },
+  authQrUseQr: { zh: '改用扫码登录', en: 'Switch to QR Login' },
+  authQrUsePhone: { zh: '改用手机号登录', en: 'Switch to Phone Login' },
+  authQrExpired: { zh: '二维码即将过期，系统会自动刷新', en: 'QR code refreshing automatically' },
+  authQrAltTip: { zh: '手机号无法接收验证码？推荐使用二维码扫码登录', en: 'Not receiving SMS code? Use QR code login instead' },
 };
 
 export function formatMessage(

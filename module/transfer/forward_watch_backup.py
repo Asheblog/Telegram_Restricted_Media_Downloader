@@ -11,8 +11,9 @@ FORWARD_WATCH_BACKUP_KIND = 'live_forward_watches'
 FORWARD_WATCH_BACKUP_VERSION = 1
 
 
-def forward_watch_key(source_link: str, target_link: str) -> tuple[str, str]:
-    return source_link.strip(), target_link.strip()
+def forward_watch_key(source_link: str, target_link: str, topic_ids=None) -> tuple:
+    normalized_topics = tuple(int(item) for item in (topic_ids or []) if isinstance(item, int))
+    return source_link.strip(), target_link.strip(), normalized_topics
 
 
 def normalize_forward_watch_entry(raw: Any) -> dict[str, Any] | None:
@@ -28,14 +29,16 @@ def normalize_forward_watch_entry(raw: Any) -> dict[str, Any] | None:
         return None
     from module.transfer.comment_delay import normalize_optional_comment_delay_minutes
     from module.domain.archive_naming.source_folders import normalize_archive_title_source
+    from module.core.topic_filter import normalize_topic_ids
 
     try:
         comment_delay_minutes = normalize_optional_comment_delay_minutes(
             raw.get('comment_delay_minutes')
         )
+        topic_ids = normalize_topic_ids(raw.get('topic_ids'))
     except ValueError:
         return None
-    return {
+    entry = {
         'source_link': source_link,
         'target_link': target_link,
         'include_comment': bool(raw.get('include_comment')),
@@ -46,16 +49,19 @@ def normalize_forward_watch_entry(raw: Any) -> dict[str, Any] | None:
         ),
         'comment_delay_minutes': comment_delay_minutes,
     }
+    if topic_ids is not None:
+        entry['topic_ids'] = topic_ids
+    return entry
 
 
 def build_forward_watch_export_payload(watches: list[dict[str, Any]]) -> dict[str, Any]:
     entries: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple] = set()
     for watch in watches:
         entry = normalize_forward_watch_entry(watch)
         if not entry:
             continue
-        key = forward_watch_key(entry['source_link'], entry['target_link'])
+        key = forward_watch_key(entry['source_link'], entry['target_link'], entry.get('topic_ids'))
         if key in seen:
             continue
         seen.add(key)

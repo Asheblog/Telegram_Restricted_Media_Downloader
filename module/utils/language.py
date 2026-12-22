@@ -10,6 +10,7 @@ translations: dict = {
     'topic': ['话题文件'],
     'video': ['视频'],
     'photo': ['图片'],
+    'live_photo': ['实况图片'],
     'document': ['文档'],
     'audio': ['音频'],
     'voice': ['语音'],

@@ -100,6 +100,13 @@ const watchMessages = {
   tooManySources: { zh: '编辑监听规则时只能保留一个来源频道', en: 'Keep just one source channel when editing a watch.' },
   missingTarget: { zh: '请输入目标频道链接', en: 'Enter a target channel link.' },
   invalidDelay: { zh: '延迟分钟数必须是 0–1440 的整数，或留空继承全局设置', en: 'Enter a whole number from 0 to 1440, or leave it blank to use the global delay.' },
+  topicFilter: { zh: '话题 ID 过滤（可选）', en: 'Topic IDs (optional)' },
+  topicFilterPlaceholder: { zh: '如 10, 20（留空监听全部话题）', en: 'e.g. 10, 20 (blank = all topics)' },
+  topicFilterHint: {
+    zh: '仅响应这些论坛话题中的消息（逗号或空格分隔正整数；General 话题 ID 为 1）。',
+    en: 'Only react to messages inside these forum topics (positive integers separated by commas or spaces; General topic is 1).',
+  },
+  invalidTopicIds: { zh: '话题 ID 必须是正整数（逗号或空格分隔）', en: 'Topic IDs must be positive integers separated by commas or spaces' },
 } satisfies Record<string, Record<Lang, string>>;
 
 export function watchCopy(lang: Lang, key: keyof typeof watchMessages, values: Record<string, string | number> = {}) {

@@ -6,6 +6,7 @@
 import asyncio
 import functools
 import inspect
+import time
 from collections import deque
 
 from datetime import datetime
@@ -99,6 +100,35 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
                 sem.set_limit(value)
         if prefetch_chunks is not None:
             self.download_prefetch_chunks = max(1, min(8, int(prefetch_chunks)))
+
+    async def stream_media(
+            self,
+            message,
+            limit: int = 0,
+            offset: int = 0,
+            download_type: Optional[str] = None,
+    ):
+        if not isinstance(message, str) and getattr(message, 'live_photo', None) is not None:
+            from module.core.enums import DownloadType
+
+            if download_type == DownloadType.LIVE_PHOTO:
+                media = message.live_photo
+            else:
+                media = getattr(message, 'photo', None) or message.live_photo
+            file_id_obj = FileId.decode(media.file_id)
+            file_size = int(getattr(media, 'file_size', 0) or 0)
+            if offset < 0:
+                if file_size == 0:
+                    raise ValueError('Negative offset for live photo requires file_size')
+                chunks = (file_size + 1024 * 1024 - 1) // (1024 * 1024)
+                offset += chunks
+            async for chunk in self.get_file(
+                file_id_obj, file_size=file_size, limit=limit, offset=offset
+            ):
+                yield chunk
+            return
+        async for chunk in super().stream_media(message=message, limit=limit, offset=offset):
+            yield chunk
 
 
     async def authorize(self) -> pyrogram.types.User:
@@ -349,145 +379,270 @@ class TelegramRestrictedMediaDownloaderClient(pyrogram.Client):
 
     async def authorize_webui(self, auth_provider) -> pyrogram.types.User:
         import asyncio as _asyncio
+        from module.utils.qr_support import generate_qr_svg_data_url
 
         def _wait():
             return _asyncio.to_thread(auth_provider.wait_for_input)
 
-        sent_code = None
-        while True:
-            auth_provider.set_step(auth_provider.STEP_PHONE, '请输入电话号码（需以+地区号开头，如 +8615000000000）')
-            input_data = await _wait()
-            phone = str(input_data.get('phone', '')).strip()
+        async def _wait_input_cancellable(gen=None) -> dict:
+            while True:
+                if gen is not None and hasattr(auth_provider, 'current_wait_generation'):
+                    if auth_provider.current_wait_generation() != gen:
+                        return {}
+                if gen is not None:
+                    try:
+                        val = await _asyncio.to_thread(
+                            auth_provider.wait_for_input, 0.5, generation=gen
+                        )
+                    except TypeError:
+                        val = await _asyncio.to_thread(auth_provider.wait_for_input, 0.5)
+                else:
+                    val = await _asyncio.to_thread(auth_provider.wait_for_input, 0.5)
+                if val is not None:
+                    return val
 
-            if not phone.startswith('+'):
-                auth_provider.set_error('电话号码需以「+地区」开头！')
-                continue
-            if len(phone) < 8 or len(phone) > 16:
-                auth_provider.set_error('电话号码无效！')
-                continue
-
-            self.phone_number = phone
-            try:
-                sent_code = await self.send_code(self.phone_number)
-            except pyrogram.errors.BadRequest as e:
-                auth_provider.set_error(str(e.MESSAGE))
-                self.phone_number = None
-                continue
-            except (pyrogram.errors.PhoneNumberInvalid, AttributeError) as e:
-                auth_provider.set_error(f'电话号码错误: {getattr(e, "MESSAGE", str(e))}')
-                self.phone_number = None
-                continue
-            else:
-                break
-
-        sent_code_descriptions = {
-            pyrogram.enums.SentCodeType.APP: 'Telegram App',
-            pyrogram.enums.SentCodeType.SMS: 'SMS',
-            pyrogram.enums.SentCodeType.CALL: '电话',
-            pyrogram.enums.SentCodeType.FLASH_CALL: 'Flash Call',
-            pyrogram.enums.SentCodeType.FRAGMENT_SMS: 'Fragment SMS',
-            pyrogram.enums.SentCodeType.EMAIL_CODE: '邮箱验证码'
-        }
-        code_type_desc = sent_code_descriptions.get(sent_code.type, str(sent_code.type))
-
-        while True:
-            if not self.phone_code:
+        async def _complete_2fa_password(hint: str) -> pyrogram.types.User:
+            self.password = None
+            while True:
                 auth_provider.set_step(
-                    auth_provider.STEP_CODE,
-                    f'验证码已通过「{code_type_desc}」发送',
-                    code_type=code_type_desc
+                    auth_provider.STEP_PASSWORD,
+                    '当前账号已设置「两步验证」，请输入密码',
+                    hint=f'密码提示: {hint}' if hint else '未设置密码提示'
                 )
-                input_data = await _wait()
-                self.phone_code = str(input_data.get('code', '')).strip()
+                if not self.password:
+                    input_data = await _wait()
+                    self.password = str(input_data.get('password', '')).strip()
 
-            try:
-                signed_in = await self.sign_in(
-                    self.phone_number,
-                    sent_code.phone_code_hash,
-                    self.phone_code
-                )
-            except pyrogram.errors.BadRequest as e:
-                auth_provider.set_error(str(e.MESSAGE))
-                self.phone_code = None
-                continue
-            except pyrogram.errors.SessionPasswordNeeded as _:
-                hint = ''
-                try:
-                    hint = await self.get_password_hint()
-                except Exception:
-                    pass
-
-                while True:
+                if not self.password:
                     auth_provider.set_step(
-                        auth_provider.STEP_PASSWORD,
-                        '当前账号已设置「两步验证」，请输入密码',
-                        hint=f'密码提示: {hint}' if hint else '未设置密码提示'
+                        auth_provider.STEP_RECOVERY_CODE,
+                        '请输入恢复代码'
                     )
-                    if not self.password:
-                        input_data = await _wait()
-                        self.password = str(input_data.get('password', '')).strip()
-
-                    if not self.password:
+                    try:
+                        email_pattern = await self.send_recovery_code()
                         auth_provider.set_step(
                             auth_provider.STEP_RECOVERY_CODE,
-                            '请输入恢复代码'
+                            f'恢复代码已发送到邮箱「{email_pattern}」',
+                            hint=f'邮箱: {email_pattern}'
                         )
-                        try:
-                            email_pattern = await self.send_recovery_code()
-                            auth_provider.set_step(
-                                auth_provider.STEP_RECOVERY_CODE,
-                                f'恢复代码已发送到邮箱「{email_pattern}」',
-                                hint=f'邮箱: {email_pattern}'
-                            )
-                        except Exception:
-                            pass
+                    except Exception:
+                        pass
 
-                        input_data = await _wait()
-                        recovery_code = str(input_data.get('recovery_code', '')).strip()
+                    input_data = await _wait()
+                    recovery_code = str(input_data.get('recovery_code', '')).strip()
+                    try:
+                        return await self.recover_password(recovery_code)
+                    except pyrogram.errors.BadRequest as e:
+                        auth_provider.set_error(str(e.MESSAGE))
+                        continue
+                    except Exception as e:
+                        auth_provider.set_error(str(e))
+                        continue
+                else:
+                    try:
+                        return await self.check_password(self.password)
+                    except pyrogram.errors.BadRequest as e:
+                        auth_provider.set_error(str(e.MESSAGE))
+                        self.password = None
+                        continue
+
+        async def _run_qr_flow():
+            from pyrogram.qrlogin import QRLogin
+
+            self.password = None
+            qr_login = QRLogin(self, [])
+            try:
+                await qr_login.recreate()
+            except Exception as e:
+                auth_provider.set_error(str(e))
+                return 'switch_phone'
+
+            while True:
+                qr_image = generate_qr_svg_data_url(qr_login.url)
+                expires_at = getattr(qr_login, 'expires', None) or (time.time() + 30)
+                auth_provider.set_qr(
+                    qr_login.url,
+                    qr_image,
+                    '请使用 Telegram 手机端扫描二维码：设置 → 设备 → 关联桌面设备',
+                    expires_at=expires_at,
+                )
+                wait_qr = _asyncio.create_task(qr_login.wait(timeout=30))
+                wait_gen = (
+                    auth_provider.current_wait_generation()
+                    if hasattr(auth_provider, 'current_wait_generation')
+                    else None
+                )
+                wait_input = _asyncio.create_task(_wait_input_cancellable(wait_gen))
+                try:
+                    done, _ = await _asyncio.wait(
+                        {wait_qr, wait_input},
+                        return_when=_asyncio.FIRST_COMPLETED,
+                    )
+                finally:
+                    if hasattr(auth_provider, 'cancel_waiters'):
+                        auth_provider.cancel_waiters()
+                    for pending_task in (wait_qr, wait_input):
+                        if not pending_task.done():
+                            pending_task.cancel()
+                            try:
+                                await pending_task
+                            except (_asyncio.CancelledError, Exception):
+                                pass
+
+                if wait_qr in done:
+                    try:
+                        result = wait_qr.result()
+                    except (_asyncio.TimeoutError, pyrogram.errors.AuthTokenExpired):
                         try:
-                            return await self.recover_password(recovery_code)
-                        except pyrogram.errors.BadRequest as e:
-                            auth_provider.set_error(str(e.MESSAGE))
-                            continue
+                            await qr_login.recreate()
                         except Exception as e:
                             auth_provider.set_error(str(e))
-                            continue
-                    else:
+                        continue
+                    except pyrogram.errors.SessionPasswordNeeded:
+                        hint = ''
                         try:
-                            return await self.check_password(self.password)
-                        except pyrogram.errors.BadRequest as e:
-                            auth_provider.set_error(str(e.MESSAGE))
-                            self.password = None
-                            continue
-            else:
-                break
+                            hint = await self.get_password_hint()
+                        except Exception:
+                            pass
+                        return await _complete_2fa_password(hint)
+                    except pyrogram.errors.BadRequest as e:
+                        auth_provider.set_error(str(getattr(e, 'MESSAGE', e)))
+                        try:
+                            await qr_login.recreate()
+                        except Exception as recreate_error:
+                            auth_provider.set_error(str(recreate_error))
+                        continue
+                    except Exception as e:
+                        auth_provider.set_error(str(e))
+                        return None
+                    if isinstance(result, pyrogram.types.User):
+                        return result
+                    return result if result is not None else None
 
-        if isinstance(signed_in, pyrogram.types.User):
-            return signed_in
+                if wait_input in done:
+                    input_data = wait_input.result() or {}
+                    mode = str(input_data.get('mode') or '').strip().lower()
+                    action = str(input_data.get('action') or '').strip().lower()
+                    if mode == 'phone':
+                        return 'switch_phone'
+                    if action == 'refresh_qr' or mode == 'qr':
+                        try:
+                            await qr_login.recreate()
+                        except Exception as e:
+                            auth_provider.set_error(str(e))
+                        continue
+                    return 'switch_phone'
+                continue
 
         while True:
-            auth_provider.set_step(auth_provider.STEP_SIGNUP, '请输入名字和姓氏以完成注册')
-            input_data = await _wait()
-            first_name = str(input_data.get('first_name', '')).strip()
-            last_name = str(input_data.get('last_name', '')).strip()
+            sent_code = None
+            self.phone_code = None
+            self.password = None
+            while True:
+                auth_provider.set_step(auth_provider.STEP_PHONE, '请输入电话号码（需以+地区号开头，如 +8615000000000），或切换为扫码登录')
+                input_data = await _wait()
+                mode = str(input_data.get('mode') or '').strip().lower()
+                if mode == 'qr':
+                    break
+                phone = str(input_data.get('phone', '')).strip()
 
-            try:
-                signed_up = await self.sign_up(
-                    self.phone_number,
-                    sent_code.phone_code_hash,
-                    first_name,
-                    last_name
-                )
-            except pyrogram.errors.BadRequest as e:
-                auth_provider.set_error(str(e.MESSAGE))
+                if not phone.startswith('+'):
+                    auth_provider.set_error('电话号码需以「+地区」开头！')
+                    continue
+                if len(phone) < 8 or len(phone) > 16:
+                    auth_provider.set_error('电话号码无效！')
+                    continue
+
+                self.phone_number = phone
+                try:
+                    sent_code = await self.send_code(self.phone_number)
+                except pyrogram.errors.BadRequest as e:
+                    auth_provider.set_error(str(e.MESSAGE))
+                    self.phone_number = None
+                    continue
+                except (pyrogram.errors.PhoneNumberInvalid, AttributeError) as e:
+                    auth_provider.set_error(f'电话号码错误: {getattr(e, "MESSAGE", str(e))}')
+                    self.phone_number = None
+                    continue
+                else:
+                    break
+
+            if sent_code is None:
+                qr_result = await _run_qr_flow()
+                if isinstance(qr_result, pyrogram.types.User):
+                    return qr_result
+                if qr_result == 'switch_phone':
+                    continue
+                if qr_result is not None:
+                    return qr_result
                 continue
-            else:
-                break
 
-        if isinstance(signed_in, pyrogram.types.TermsOfService):
-            await self.accept_terms_of_service(signed_in.id)
+            sent_code_descriptions = {
+                pyrogram.enums.SentCodeType.APP: 'Telegram App',
+                pyrogram.enums.SentCodeType.SMS: 'SMS',
+                pyrogram.enums.SentCodeType.CALL: '电话',
+                pyrogram.enums.SentCodeType.FLASH_CALL: 'Flash Call',
+                pyrogram.enums.SentCodeType.FRAGMENT_SMS: 'Fragment SMS',
+                pyrogram.enums.SentCodeType.EMAIL_CODE: '邮箱验证码'
+            }
+            code_type_desc = sent_code_descriptions.get(sent_code.type, str(sent_code.type))
 
-        return signed_up
+            while True:
+                if not self.phone_code:
+                    auth_provider.set_step(
+                        auth_provider.STEP_CODE,
+                        f'验证码已通过「{code_type_desc}」发送',
+                        code_type=code_type_desc
+                    )
+                    input_data = await _wait()
+                    self.phone_code = str(input_data.get('code', '')).strip()
+
+                try:
+                    signed_in = await self.sign_in(
+                        self.phone_number,
+                        sent_code.phone_code_hash,
+                        self.phone_code
+                    )
+                except pyrogram.errors.BadRequest as e:
+                    auth_provider.set_error(str(e.MESSAGE))
+                    self.phone_code = None
+                    continue
+                except pyrogram.errors.SessionPasswordNeeded as _:
+                    hint = ''
+                    try:
+                        hint = await self.get_password_hint()
+                    except Exception:
+                        pass
+                    return await _complete_2fa_password(hint)
+                else:
+                    break
+
+            if isinstance(signed_in, pyrogram.types.User):
+                return signed_in
+
+            while True:
+                auth_provider.set_step(auth_provider.STEP_SIGNUP, '请输入名字和姓氏以完成注册')
+                input_data = await _wait()
+                first_name = str(input_data.get('first_name', '')).strip()
+                last_name = str(input_data.get('last_name', '')).strip()
+
+                try:
+                    signed_up = await self.sign_up(
+                        self.phone_number,
+                        sent_code.phone_code_hash,
+                        first_name,
+                        last_name
+                    )
+                except pyrogram.errors.BadRequest as e:
+                    auth_provider.set_error(str(e.MESSAGE))
+                    continue
+                else:
+                    break
+
+            if isinstance(signed_in, pyrogram.types.TermsOfService):
+                await self.accept_terms_of_service(signed_in.id)
+
+            return signed_up
 
     async def get_chat_history(
             self: pyrogram.Client,

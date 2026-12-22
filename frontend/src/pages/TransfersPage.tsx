@@ -51,6 +51,7 @@ interface OperationListResponse {
 const MEDIA_TYPE_OPTIONS = [
   { key: 'video', labelKey: 'mediaTypeVideo' },
   { key: 'photo', labelKey: 'mediaTypePhoto' },
+  { key: 'live_photo', labelKey: 'mediaTypeLivePhoto' },
   { key: 'audio', labelKey: 'mediaTypeAudio' },
   { key: 'document', labelKey: 'mediaTypeDocument' },
   { key: 'voice', labelKey: 'mediaTypeVoice' },
@@ -65,6 +66,7 @@ type MediaTypeSelection = Record<MediaTypeKey, boolean>;
 const ALL_MEDIA_TYPES: MediaTypeSelection = {
   video: true,
   photo: true,
+  live_photo: true,
   audio: true,
   document: true,
   voice: true,
@@ -87,6 +89,19 @@ function operationTarget(op: OperationRecord): string {
 interface RangeErrors {
   start?: string;
   end?: string;
+}
+
+function parseTopicIds(raw: string): { ids: number[] | null; invalid: boolean } {
+  const tokens = raw.split(/[,，\s]+/).map((s) => s.trim()).filter(Boolean);
+  if (!tokens.length) return { ids: null, invalid: false };
+  const values = new Set<number>();
+  for (const token of tokens) {
+    if (!/^\d+$/.test(token)) return { ids: null, invalid: true };
+    const parsed = Number(token);
+    if (!Number.isSafeInteger(parsed) || parsed <= 0) return { ids: null, invalid: true };
+    values.add(parsed);
+  }
+  return { ids: Array.from(values).sort((a, b) => a - b), invalid: false };
 }
 
 function validateMessageRange(
@@ -133,6 +148,8 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   const [targetLink, setTargetLink] = useState('https://t.me/pikpak_bot');
   const [startId, setStartId] = useState('');
   const [endId, setEndId] = useState('');
+  const [topicIds, setTopicIds] = useState('');
+  const [topicIdsError, setTopicIdsError] = useState('');
   const [includeComment, setIncludeComment] = useState(false);
   const [resolveDeepLink, setResolveDeepLink] = useState(false);
   const [archiveByAuthor, setArchiveByAuthor] = useState(false);
@@ -179,6 +196,8 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       setSourceLink('');
       setStartId('');
       setEndId('');
+      setTopicIds('');
+      setTopicIdsError('');
       setArchiveTitleSource('auto');
       setMediaTypesMode('inherit');
       setMediaTypeSelection(ALL_MEDIA_TYPES);
@@ -267,7 +286,13 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   function handleSubmitCreate() {
     const errors = validateMessageRange(startId, endId, t);
     setRangeErrors(errors);
-    if (errors.start || errors.end) return;
+    const parsedTopics = parseTopicIds(topicIds);
+    if (parsedTopics.invalid) {
+      setTopicIdsError(t('topicIdsInvalid'));
+    } else {
+      setTopicIdsError('');
+    }
+    if (errors.start || errors.end || parsedTopics.invalid) return;
     const start = startId.trim();
     const end = endId.trim();
     const payload: Record<string, unknown> = {
@@ -279,6 +304,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       archive_by_author: archiveByAuthor,
       archive_title_source: archiveTitleSource,
       media_types: mediaTypesMode === 'custom' ? mediaTypeSelection : null,
+      topic_ids: parsedTopics.ids,
       start_id: start ? Number(start) : null,
       end_id: end ? Number(end) : null,
     };
@@ -794,6 +820,31 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
               </p>
             )}
           </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="transfer-topic-ids" className="text-[12px] text-secondary">{t('topicIdsLabel')}</label>
+          <Input
+            id="transfer-topic-ids"
+            value={topicIds}
+            onChange={(e) => {
+              setTopicIds(e.target.value);
+              if (topicIdsError) setTopicIdsError('');
+            }}
+            placeholder={t('topicIdsPlaceholder')}
+            className="mono"
+            aria-invalid={Boolean(topicIdsError)}
+            aria-describedby={topicIdsError ? 'transfer-topic-ids-error' : 'transfer-topic-ids-hint'}
+          />
+          {topicIdsError ? (
+            <p id="transfer-topic-ids-error" role="alert" className="text-[12px]" style={{ color: 'var(--color-status-danger-text)' }}>
+              {topicIdsError}
+            </p>
+          ) : (
+            <div id="transfer-topic-ids-hint" className="text-[11px] text-muted">
+              {t('topicIdsHint')}
+            </div>
+          )}
         </div>
 
         <div className="space-y-1.5">

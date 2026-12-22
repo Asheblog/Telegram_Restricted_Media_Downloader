@@ -86,6 +86,7 @@ def install_pyrogram_stub() -> None:
     pyrogram.StopTransmission = type('StopTransmission', (Exception,), {})
 
     pyrogram_types = DummyModule('pyrogram.types')
+    pyrogram.types = pyrogram_types
     pyrogram_types.Message = type('Message', (Dummy,), {})
     pyrogram_types.Chat = type('Chat', (Dummy,), {})
     pyrogram_types.List = list
@@ -111,15 +112,30 @@ def install_pyrogram_stub() -> None:
     parse_mode.ParseMode = type('ParseMode', (Dummy,), {})
     enums = DummyModule('pyrogram.enums')
     enums.parse_mode = parse_mode
+    enums.SentCodeType = type(
+        'SentCodeType',
+        (Dummy,),
+        {
+            'APP': 'app',
+            'SMS': 'sms',
+            'CALL': 'call',
+            'FLASH_CALL': 'flash_call',
+            'FRAGMENT_SMS': 'fragment_sms',
+            'EMAIL_CODE': 'email_code',
+        },
+    )
+    pyrogram.enums = enums
 
     errors = DummyModule('pyrogram.errors')
     for name in (
             'BadMsgNotification', 'FileReferenceEmpty', 'FileReferenceExpired',
             'FileReferenceInvalid', 'FilerefUpgradeNeeded', 'FloodWait', 'FloodPremiumWait',
             'InternalServerError', 'ServiceUnavailable', 'AuthBytesInvalid', 'RPCError',
-            'CDNFileHashMismatch', 'VolumeLocNotFound', 'AuthTokenExpired'
+            'CDNFileHashMismatch', 'VolumeLocNotFound', 'AuthTokenExpired',
+            'SessionPasswordNeeded', 'BadRequest'
     ):
         setattr(errors, name, type(name, (DummyError,), {}))
+    pyrogram.errors = errors
 
     bad_request = DummyModule('pyrogram.errors.exceptions.bad_request_400')
     for name in (
@@ -146,17 +162,21 @@ def install_pyrogram_stub() -> None:
             'PhotoSaveFileInvalid', 'PhoneNumberInvalid'
     ):
         setattr(exceptions, name, type(name, (DummyError,), {}))
+    errors.exceptions = exceptions
+    errors.bad_request_400 = bad_request
 
     handlers = DummyModule('pyrogram.handlers')
     handlers.MessageHandler = type('MessageHandler', (Dummy,), {})
     handlers.CallbackQueryHandler = type('CallbackQueryHandler', (Dummy,), {})
+    pyrogram.handlers = handlers
 
     file_id = DummyModule('pyrogram.file_id')
+    pyrogram.file_id = file_id
     file_id.FILE_REFERENCE_FLAG = 1
     file_id.PHOTO_TYPES = set()
     file_id.WEB_LOCATION_FLAG = 2
     file_id.FileType = FileType
-    file_id.FileId = type('FileId', (Dummy,), {})
+    file_id.FileId = type('FileId', (Dummy,), {'decode': staticmethod(lambda value: value)})
     file_id.ThumbnailSource = type('ThumbnailSource', (Dummy,), {})
     file_id.b64_decode = lambda value: b'\0' * 12
     file_id.rle_decode = lambda value: value
@@ -179,9 +199,11 @@ def install_pyrogram_stub() -> None:
     crypto.mtproto = DummyModule('pyrogram.crypto.mtproto')
     qrlogin = DummyModule('pyrogram.qrlogin')
     qrlogin.QRLogin = type('QRLogin', (Dummy,), {})
+    pyrogram.qrlogin = qrlogin
     session = DummyModule('pyrogram.session')
     session.Auth = type('Auth', (Dummy,), {})
     session.Session = type('Session', (Dummy,), {})
+    pyrogram.session = session
     session_session = DummyModule('pyrogram.session.session')
     session_session.Result = type('Result', (Dummy,), {})
 
@@ -218,14 +240,29 @@ def install_pyrogram_stub() -> None:
     sys.modules['pymediainfo'] = pymediainfo
 
     qrcode = DummyModule('qrcode')
+    qrcode.__path__ = []
+
+    class _DummyQrImage:
+        def save(self, buf):
+            buf.write(b'<svg xmlns="http://www.w3.org/2000/svg"/>')
+
     qrcode.QRCode = type(
         'QRCode',
         (Dummy,),
         {
             'add_data': lambda self, *args, **kwargs: None,
             'make': lambda self, *args, **kwargs: None,
+            'make_image': lambda self, *args, **kwargs: _DummyQrImage(),
             'modules': []
         }
     )
-    qrcode.constants = Dummy()
+    qrcode.constants = DummyModule('qrcode.constants')
+    qrcode.constants.ERROR_CORRECT_M = 0
+    qrcode.image = DummyModule('qrcode.image')
+    qrcode_image_svg = DummyModule('qrcode.image.svg')
+    qrcode_image_svg.SvgPathImage = type('SvgPathImage', (Dummy,), {})
+    qrcode.image.svg = qrcode_image_svg
     sys.modules['qrcode'] = qrcode
+    sys.modules['qrcode.constants'] = qrcode.constants
+    sys.modules['qrcode.image'] = qrcode.image
+    sys.modules['qrcode.image.svg'] = qrcode_image_svg

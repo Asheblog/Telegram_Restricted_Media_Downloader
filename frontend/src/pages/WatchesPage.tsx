@@ -31,6 +31,7 @@ import {
   allowedDeferredActions,
   buildWatchPayload,
   createWatchesOneByOne,
+  formatTopicIdsFormValue,
   hydrateWatchMediaTypes,
   normalizeCommentDelayFormValue,
   preservedWatchFields,
@@ -38,6 +39,7 @@ import {
   setMediaTypesMode,
   toggleMediaType,
   validateCommentDelay,
+  validateTopicIds,
   validateWatchForm,
   watchDisplayCounts,
   watchMediaTypeOptionsFromSettings,
@@ -194,6 +196,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const [archiveTitleSource, setArchiveTitleSource] = useState('auto');
   const [commentDelay, setCommentDelay] = useState('');
   const [mediaTypes, setMediaTypes] = useState<MediaTypesState>(EMPTY_MEDIA_TYPES);
+  const [topicIds, setTopicIds] = useState('');
 
   const watchesQuery = useQuery({
     queryKey: ['watches'],
@@ -288,6 +291,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
       setEditingWatch(null);
       setSourceLinks('');
       setTargetLink('');
+      setTopicIds('');
       setFormError('');
       void queryClient.invalidateQueries({ queryKey: ['watches'] });
     },
@@ -355,6 +359,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     setArchiveTitleSource('auto');
     setCommentDelay('');
     setMediaTypes(EMPTY_MEDIA_TYPES);
+    setTopicIds('');
     setFormError('');
     setPartialCreate(null);
   }
@@ -384,6 +389,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     setResolveDeepLink(Boolean(w.resolve_deep_link));
     setArchiveByAuthor(Boolean(w.archive_by_author));
     setCommentDelay(normalizeCommentDelayFormValue(w.comment_delay_minutes));
+    setTopicIds(formatTopicIdsFormValue(w.topic_ids));
     const preserved = preservedWatchFields(w);
     setArchiveTitleSource(preserved.archiveTitleSource);
     setMediaTypes(hydrateWatchMediaTypes(preserved.mediaTypes, mediaTypeOptionValues));
@@ -399,7 +405,8 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
       .filter(Boolean);
     const validation =
       validateWatchForm(formType, links[0] || '', targetLink, Boolean(editingWatch), links.length, lang) ||
-      validateCommentDelay(commentDelay, includeComment, lang);
+      validateCommentDelay(commentDelay, includeComment, lang) ||
+      validateTopicIds(topicIds, lang);
     if (validation) {
       setFormError(validation);
       notify(validation, 'warning');
@@ -419,6 +426,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
       archiveTitleSource,
       commentDelay,
       mediaTypes: hydratedMediaTypes,
+      topicIds,
     });
     createMutation.mutate({ payload, links, isEdit: Boolean(editingWatch) });
   }
@@ -1071,6 +1079,21 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
             />
           </div>
         )}
+        <div className="space-y-1.5">
+          <label htmlFor="watch-form-topic-ids" className="text-[12px] text-secondary">
+            {watchCopy(lang, 'topicFilter')}
+          </label>
+          <Input
+            id="watch-form-topic-ids"
+            value={topicIds}
+            onChange={(e) => setTopicIds(e.target.value)}
+            placeholder={watchCopy(lang, 'topicFilterPlaceholder')}
+            className="mono"
+          />
+          <p className="text-[11px] text-muted leading-normal">
+            {watchCopy(lang, 'topicFilterHint')}
+          </p>
+        </div>
         <div className="rounded-[8px] border border-line p-3 space-y-2.5">
           {formType === 'forward' && (
             <>

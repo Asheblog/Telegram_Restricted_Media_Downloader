@@ -360,6 +360,7 @@ class WebUiViewModel:
             'target_profile': task.get('target_profile') or '',
             'start_id': task.get('start_id'),
             'end_id': task.get('end_id'),
+            'topic_ids': task.get('topic_ids'),
             'include_comment': bool(task.get('include_comment')),
             'resolve_deep_link': bool(task.get('resolve_deep_link')),
             'archive_by_author': bool(task.get('archive_by_author')),

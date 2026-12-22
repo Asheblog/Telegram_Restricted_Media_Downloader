@@ -22,6 +22,7 @@ from pyrogram.errors.exceptions.not_acceptable_406 import (
 
 from module import log
 from module.core.enums import DownloadStatus, DownloadType
+from module.core.topic_filter import message_matches_topic_filter, parse_topic_ids
 from module.transfer.pikpak_rules import message_has_pikpak_ingestible_media
 from module.domain.archive_naming.source_folders import archive_source_folder, archive_source_folder_for_messages, media_group_post_message_id, normalize_archive_title_source
 from module.transfer.deep_link import (
@@ -227,6 +228,8 @@ class WebTransferRunner:
             target_chat_id = target_meta.get('chat_id')
             if not all([origin_chat_id, target_chat_id]):
                 raise ValueError('Invalid source or target link.')
+            link_topic_id = origin_meta.get('topic_id')
+            task_topic_ids = parse_topic_ids(task.get('topic_ids'))
             fallback_count = 0
             if start_id is not None and end_id is not None:
                 source_prefix = source_link.rstrip('/')
@@ -356,6 +359,35 @@ class WebTransferRunner:
                             ),
                             message,
                         )
+                        if not message_matches_topic_filter(
+                            anchor,
+                            link_topic_id=link_topic_id,
+                            topic_ids=task_topic_ids,
+                        ):
+                            skip_fn = getattr(host, 'skip_transfer_item_for_media_type', None)
+                            for member in members:
+                                mid = getattr(member, 'id', None)
+                                if mid is None:
+                                    continue
+                                mid = int(mid)
+                                if not (int(start_id) <= mid <= int(end_id)):
+                                    continue
+                                member_link = f'{source_prefix}/{mid}'
+                                if callable(skip_fn):
+                                    skip_fn(
+                                        task=task,
+                                        message=member,
+                                        source_link=member_link,
+                                        origin_chat_id=origin_chat_id,
+                                        reject_reason='消息话题不在过滤范围内',
+                                        range_message_id=mid,
+                                    )
+                                else:
+                                    self._ensure_range_message_accounted(
+                                        host, task, task_id, mid, origin_chat_id,
+                                        reason='消息话题不在过滤范围内',
+                                    )
+                            continue
                         started_fallback = False
                         for member in members:
                             mid = getattr(member, 'id', None)
@@ -1594,6 +1626,7 @@ class WebTransferRunner:
             task_id: int,
             message_id: int,
             origin_chat_id,
+            reason: str = '范围内消息无可转存内容，已跳过',
     ) -> None:
         store = host.transfer_store
         if not store or message_id is None:
@@ -1603,4 +1636,5 @@ class WebTransferRunner:
             int(message_id),
             origin_chat_id=origin_chat_id,
             task=task,
+            reason=reason,
         )
