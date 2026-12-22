@@ -5,6 +5,7 @@ import { WatchesPage } from './WatchesPage';
 import { api } from '../api/client';
 import type { WatchEventsResponse } from '../api/types';
 import { ToastProvider } from '../components/ui';
+import { I18nProvider, useI18n } from '../contexts/I18nContext';
 
 const WATCH = {
   id: 'watch-forward', type: 'forward', source_link: 'https://t.me/example_watch_forward',
@@ -84,6 +85,7 @@ function mockWatchesApi({
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe('WatchesPage event stream pagination', () => {
@@ -143,6 +145,38 @@ describe('WatchesPage event stream pagination', () => {
     finishPage(makeEventsResponse(8, 8));
     expect(await screen.findByText('转发成功 #9')).toBeInTheDocument();
   });
+});
+
+function LanguageControl() {
+  const { toggleLang } = useI18n();
+  return <button onClick={toggleLang}>Switch test language</button>;
+}
+
+it('opens the inspector from a keyboard-accessible rule and switches the drawer and pager to English', async () => {
+  mockWatchesApi();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <I18nProvider>
+      <LanguageControl />
+      <QueryClientProvider client={client}>
+        <ToastProvider><WatchesPage sseLive /></ToastProvider>
+      </QueryClientProvider>
+    </I18nProvider>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Switch test language' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New Watch' }));
+  expect(screen.getByLabelText('Source channel links (one per line)')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Create Watch' }));
+  expect(screen.getAllByText('Enter a source channel link.').length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+  const rule = await screen.findByRole('button', { name: WATCH.source_link });
+  expect(rule).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(rule);
+  expect(rule).toHaveAttribute('aria-pressed', 'true');
+  expect(await screen.findByText('Page 1 / 3 · 20 total')).toBeInTheDocument();
+  expect(screen.getByLabelText('Rows per page')).toBeInTheDocument();
 });
 
 describe('WatchesPage local inspector pagination', () => {

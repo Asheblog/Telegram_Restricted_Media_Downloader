@@ -23,6 +23,8 @@ import {
   useToast,
 } from '../components/ui';
 import { formatTime, formatClock } from '../lib/format';
+import { useI18n, type Lang } from '../contexts/I18nContext';
+import { watchCopy } from './liveAuditCopy';
 import {
   ARCHIVE_TITLE_SOURCE_OPTIONS,
   PartialWatchCreateError,
@@ -30,7 +32,6 @@ import {
   buildWatchPayload,
   createWatchesOneByOne,
   hydrateWatchMediaTypes,
-  mediaTypesPayload,
   normalizeCommentDelayFormValue,
   preservedWatchFields,
   sseStatusView,
@@ -81,15 +82,15 @@ function eventStatusKind(status: string): 'archive' | 'completed' | 'failed' | '
   return 'paused';
 }
 
-function deferredStatusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    pending: '待抓取',
-    running: '抓取中',
-    done: '已完成',
-    cancelled: '已取消',
-    failure: '失败',
-  };
-  return labels[status] || status;
+function deferredStatusLabel(lang: Lang, status: string): string {
+  switch (status) {
+    case 'pending':
+    case 'running':
+    case 'cancelled': return watchCopy(lang, status);
+    case 'done': return watchCopy(lang, 'completed');
+    case 'failure': return watchCopy(lang, 'failed');
+    default: return status;
+  }
 }
 
 const INSPECTOR_PAGE_SIZE = 8;
@@ -115,29 +116,30 @@ function InspectorPager({
   onPageSizeChange?: (nextSize: number) => void;
   loadedOnly?: boolean;
 }) {
+  const { lang, t } = useI18n();
   const totalPages = total === undefined ? null : Math.ceil(total / pageSize);
   const currentPage = Math.floor(offset / pageSize) + 1;
   return (
     <div className="border-t border-line-subtle pt-2.5 mt-1 flex flex-wrap items-center justify-between gap-2 text-[12px] text-secondary">
       <div className="flex flex-wrap items-center gap-2">
         <span className="mono" aria-live="polite">
-          {totalPages !== null && (
+          {total !== undefined && totalPages !== null && (
             <>
-              {totalPages > 0 && <>第 {currentPage} / {totalPages} 页 · </>}
-              {loadedOnly ? '已加载' : '共'} {total} 条
+              {totalPages > 0 && <>{watchCopy(lang, 'page', { current: currentPage, total: totalPages })} · </>}
+              {watchCopy(lang, loadedOnly ? 'loaded' : 'total', { count: total })}
             </>
           )}
         </span>
         {onPageSizeChange && (
           <Select
-            aria-label="每页显示条数"
+            aria-label={watchCopy(lang, 'rowsPerPage')}
             value={pageSize}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="max-w-24"
+            className="w-auto"
           >
             {EVENT_PAGE_SIZES.map((opt) => (
               <option key={opt} value={opt}>
-                {opt} 条/页
+                {watchCopy(lang, 'pageSize', { count: opt })}
               </option>
             ))}
           </Select>
@@ -150,7 +152,7 @@ function InspectorPager({
           disabled={offset <= 0}
           onClick={() => onOffsetChange(Math.max(0, offset - pageSize))}
         >
-          上一页
+          {t('prevPage')}
         </Button>
         <Button
           size="sm"
@@ -158,7 +160,7 @@ function InspectorPager({
           disabled={total === undefined || offset + pageSize >= total}
           onClick={() => onOffsetChange(offset + pageSize)}
         >
-          下一页
+          {t('nextPage')}
         </Button>
       </div>
     </div>
@@ -168,6 +170,7 @@ function InspectorPager({
 export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { lang, t } = useI18n();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [tab, setTab] = useState<WatchTab>('active');
@@ -280,7 +283,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     },
     onSuccess: (_result, variables) => {
       setPartialCreate(null);
-      notify(variables.isEdit ? '监听规则已更新' : '监听规则已创建', 'success');
+      notify(watchCopy(lang, variables.isEdit ? 'updated' : 'created'), 'success');
       setCreateOpen(false);
       setEditingWatch(null);
       setSourceLinks('');
@@ -304,7 +307,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.delete(`/api/watches/${encodeURIComponent(id)}`),
     onSuccess: () => {
-      notify('监听已删除', 'success');
+      notify(watchCopy(lang, 'deleted'), 'success');
       void queryClient.invalidateQueries({ queryKey: ['watches'] });
     },
     onError: (e: Error) => notify(e.message, 'error'),
@@ -321,7 +324,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
       action: 'cancel' | 'run-now' | 'retry';
     }) => api.post(`/api/watches/${encodeURIComponent(watchId)}/deferred-comments/${captureId}/${action}`, {}),
     onSuccess: () => {
-      notify('延迟抓取操作已提交', 'success');
+      notify(watchCopy(lang, 'deferredSubmitted'), 'success');
       void queryClient.invalidateQueries({ queryKey: ['watch-deferred'] });
     },
     onError: (e: Error) => notify(e.message, 'error'),
@@ -333,7 +336,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const shownWatches =
     tab === 'download' ? downloadWatches : tab === 'forward' ? forwardWatches : watches;
   const selectedWatch = watches.find((w) => w.id === selectedWatchId) ?? null;
-  const sseBadge = sseStatusView(sseLive);
+  const sseBadge = sseStatusView(sseLive, lang);
 
   function selectWatch(id: string | null) {
     if (id === selectedWatchId) return;
@@ -370,7 +373,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
 
   function openEditDrawer(w: WatchModel) {
     if (w.type !== 'forward') {
-      notify('下载监听仅支持从设置页或配置维护，当前不支持在页面编辑', 'warning');
+      notify(watchCopy(lang, 'downloadReadOnly'), 'warning');
       return;
     }
     setEditingWatch(w);
@@ -395,8 +398,8 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
       .map((s) => s.trim())
       .filter(Boolean);
     const validation =
-      validateWatchForm(formType, links[0] || '', targetLink, Boolean(editingWatch), links.length) ||
-      validateCommentDelay(commentDelay, includeComment);
+      validateWatchForm(formType, links[0] || '', targetLink, Boolean(editingWatch), links.length, lang) ||
+      validateCommentDelay(commentDelay, includeComment, lang);
     if (validation) {
       setFormError(validation);
       notify(validation, 'warning');
@@ -423,7 +426,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   async function handleExportForward() {
     try {
       const resp = await fetch('/api/watches/forward/export', { credentials: 'same-origin' });
-      if (!resp.ok) throw new Error('导出失败');
+      if (!resp.ok) throw new Error(watchCopy(lang, 'exportFailed'));
       const blob = await resp.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -441,7 +444,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
       const text = await file.text();
       const parsed = JSON.parse(text);
       await api.post('/api/watches/forward/import', parsed);
-      notify('监听转发备份已导入', 'success');
+      notify(watchCopy(lang, 'imported'), 'success');
       void queryClient.invalidateQueries({ queryKey: ['watches'] });
     } catch (e) {
       notify((e as Error).message, 'error');
@@ -464,9 +467,9 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold leading-7 text-primary">实时监听</h1>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navWatches')}</h1>
           <p className="text-[12px] text-secondary mt-0.5">
-            监听下载与监听转发规则、评论区延迟队列与转发事件流
+            {t('watchesSubtitle')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -483,15 +486,15 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
           />
           <Button variant="secondary" onClick={() => fileInputRef.current?.click()}>
             <Upload className="w-3.5 h-3.5" />
-            导入 JSON
+            {t('importJson')}
           </Button>
           <Button variant="secondary" onClick={() => void handleExportForward()}>
             <Download className="w-3.5 h-3.5" />
-            导出 JSON
+            {t('exportJson')}
           </Button>
           <Button variant="primary" onClick={openCreateDrawer}>
             <Plus className="w-4 h-4" />
-            新建监听
+            {t('newWatch')}
           </Button>
         </div>
       </div>
@@ -504,10 +507,10 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
           setLocalOffset(0);
         }}
         items={[
-          { key: 'active', label: '活跃监听', badge: watches.length },
-          { key: 'download', label: '监听下载', badge: downloadWatches.length },
-          { key: 'forward', label: '监听转发', badge: forwardWatches.length },
-          { key: 'deferred', label: '评论区延迟队列' },
+          { key: 'active', label: t('tabActiveWatches'), badge: watches.length },
+          { key: 'download', label: t('tabWatchDownload'), badge: downloadWatches.length },
+          { key: 'forward', label: t('tabWatchForward'), badge: forwardWatches.length },
+          { key: 'deferred', label: t('tabDeferredQueue') },
         ]}
       />
 
@@ -515,95 +518,187 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
         {/* Left Master Table */}
         <div className="xl:col-span-8 min-w-0">
           <Card padded={false} className="overflow-hidden">
-            {shownWatches.length === 0 ? (
+            {watchesQuery.isPending ? (
+              <div role="status" className="p-8 text-center text-[13px] text-muted">{watchCopy(lang, 'listLoading')}</div>
+            ) : watchesQuery.isLoadingError ? (
+              <div role="alert" className="p-8 text-center text-[13px] text-secondary space-y-2">
+                <p>{watchCopy(lang, 'listError', { error: watchesQuery.error.message })}</p>
+                <Button size="sm" variant="secondary" onClick={() => void watchesQuery.refetch()}>{t('retry')}</Button>
+              </div>
+            ) : shownWatches.length === 0 ? (
               <EmptyState
-                title="还没有实时监听规则"
-                description="点击右上角「新建监听」配置频道监听转发或监听下载。"
+                title={t('emptyWatchesTitle')}
+                description={t('emptyWatchesDesc')}
               />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-subtle text-[12px] text-muted">
-                      <th className="py-2.5 px-3.5 font-normal">类型</th>
-                      <th className="py-2.5 px-3 font-normal">来源频道</th>
-                      <th className="py-2.5 px-3 font-normal">目标</th>
-                      <th className="py-2.5 px-3 font-normal">状态</th>
-                      <th className="py-2.5 px-3 font-normal">统计</th>
-                      <th className="py-2.5 px-3.5 font-normal text-right">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {shownWatches.map((w, idx) => {
-                      const selected = w.id === selectedWatchId;
-                      const rawWatch = w as WatchModel & {
-                        today_count?: number;
-                        event_count?: number;
-                        deferred_comment_count?: number;
-                        download_queue_count?: number;
-                        download_completed_count?: number;
-                      };
-                      const counts = watchDisplayCounts(rawWatch);
-                      const canEdit = w.type === 'forward';
-                      return (
-                        <tr
-                          key={w.id}
-                          onClick={() => selectWatch(w.id)}
-                          className={`border-t border-line-subtle cursor-pointer transition-colors ${
-                            selected
-                              ? 'bg-accent-soft'
-                              : idx % 2 === 1
-                                ? 'bg-subtle/40 hover:bg-subtle'
-                                : 'hover:bg-subtle/70'
-                          }`}
-                        >
-                          <td className="py-2.5 px-3.5 text-[12px] whitespace-nowrap">
-                            <span className={w.type === 'forward' ? 'text-accent' : 'text-[var(--color-status-archive-text)]'}>
-                              {w.type === 'forward' ? '转发' : '下载'}
+              <>
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-subtle text-[12px] text-muted">
+                        <th className="py-2.5 px-3 font-normal whitespace-nowrap">{t('colType')}</th>
+                        <th className="py-2.5 px-2.5 font-normal">{t('colSourceChannel')}</th>
+                        <th className="py-2.5 px-2.5 font-normal">{t('colTarget')}</th>
+                        <th className="py-2.5 px-2.5 font-normal whitespace-nowrap">{t('colStatus')}</th>
+                        <th className="py-2.5 px-2.5 font-normal whitespace-nowrap">{t('colStats')}</th>
+                        <th className="py-2.5 px-3 font-normal text-right whitespace-nowrap">{t('colActions')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {shownWatches.map((w, idx) => {
+                        const selected = w.id === selectedWatchId;
+                        const rawWatch = w as WatchModel & {
+                          today_count?: number;
+                          event_count?: number;
+                          deferred_comment_count?: number;
+                          download_queue_count?: number;
+                          download_completed_count?: number;
+                        };
+                        const counts = watchDisplayCounts(rawWatch, lang);
+                        const canEdit = w.type === 'forward';
+                        return (
+                          <tr
+                            key={w.id}
+                            onClick={() => selectWatch(w.id)}
+                            className={`border-t border-line-subtle cursor-pointer transition-colors ${
+                              selected
+                                ? 'bg-accent-soft'
+                                : idx % 2 === 1
+                                  ? 'bg-subtle/40 hover:bg-subtle'
+                                  : 'hover:bg-subtle/70'
+                            }`}
+                          >
+                            <td className="py-2.5 px-3 text-[12px] whitespace-nowrap">
+                              <span className={w.type === 'forward' ? 'text-accent' : 'text-[var(--color-status-archive-text)]'}>
+                                {w.type === 'forward' ? t('tabWatchForward') : t('tabWatchDownload')}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-2.5 max-w-[170px]">
+                              <button
+                                type="button"
+                                title={w.source_link}
+                                aria-pressed={selected}
+                                onClick={(e) => { e.stopPropagation(); selectWatch(w.id); }}
+                                className="block w-full truncate text-left text-[13px] font-medium text-primary hover:text-accent cursor-pointer"
+                              >
+                                {w.source_link.replace(/^https?:\/\//, '')}
+                              </button>
+                            </td>
+                            <td
+                              title={w.target_link}
+                              className="py-2.5 px-2.5 text-[12px] text-secondary truncate max-w-[130px]"
+                            >
+                              {(w.target_link || (w.type === 'download' ? watchCopy(lang, 'local') : '—')).replace(/^https?:\/\//, '')}
+                            </td>
+                            <td className="py-2.5 px-2.5 whitespace-nowrap">
+                              <StatusBadge status={w.status} />
+                            </td>
+                            <td className="py-2.5 px-2.5 mono text-[12px] text-secondary whitespace-nowrap">
+                              <div>{counts.primary}</div>
+                              <div className="text-[11px] text-muted">{counts.detail}</div>
+                            </td>
+                            <td className="py-2.5 px-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                              <div className="flex items-center justify-end gap-1">
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  disabled={!canEdit}
+                                  title={canEdit ? t('edit') : watchCopy(lang, 'downloadReadOnly')}
+                                  onClick={() => openEditDrawer(w)}
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                  {t('edit')}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => deleteMutation.mutate(w.id)}
+                                  title={t('delete')}
+                                  aria-label={t('delete')}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Cards */}
+                <div className="md:hidden divide-y divide-line-subtle">
+                  {shownWatches.map((w) => {
+                    const selected = w.id === selectedWatchId;
+                    const rawWatch = w as WatchModel & {
+                      today_count?: number;
+                      event_count?: number;
+                      deferred_comment_count?: number;
+                      download_queue_count?: number;
+                      download_completed_count?: number;
+                    };
+                    const counts = watchDisplayCounts(rawWatch, lang);
+                    const canEdit = w.type === 'forward';
+                    return (
+                      <div
+                        key={w.id}
+                        onClick={() => selectWatch(w.id)}
+                        className={`p-3 space-y-2 cursor-pointer transition-colors ${
+                          selected ? 'bg-accent-soft' : 'bg-sidebar'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className={`text-[11px] font-medium shrink-0 ${w.type === 'forward' ? 'text-accent' : 'text-[var(--color-status-archive-text)]'}`}>
+                              {w.type === 'forward' ? t('tabWatchForward') : t('tabWatchDownload')}
                             </span>
-                          </td>
-                          <td className="py-2.5 px-3 max-w-[200px] truncate text-[13px] font-medium text-primary">
-                            {w.source_link}
-                          </td>
-                          <td className="py-2.5 px-3 text-[12px] text-secondary truncate max-w-[150px]">
-                            {w.target_link || (w.type === 'download' ? '本地下载' : '—')}
-                          </td>
-                          <td className="py-2.5 px-3">
-                            <StatusBadge status={w.status} />
-                          </td>
-                          <td className="py-2.5 px-3 mono text-[12px] text-secondary whitespace-nowrap">
+                            <button
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={(e) => { e.stopPropagation(); selectWatch(w.id); }}
+                              className="min-w-0 wrap-anywhere text-left text-[13px] font-medium text-primary hover:text-accent cursor-pointer"
+                            >
+                              {w.source_link}
+                            </button>
+                          </div>
+                          <StatusBadge status={w.status} />
+                        </div>
+                        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 text-[12px] text-secondary">
+                          <span className="min-w-0 wrap-anywhere">
+                            {w.target_link || (w.type === 'download' ? watchCopy(lang, 'local') : '—')}
+                          </span>
+                          <div className="mono min-w-0">
                             <div>{counts.primary}</div>
                             <div className="text-[11px] text-muted">{counts.detail}</div>
-                          </td>
-                          <td className="py-2.5 px-3.5" onClick={(e) => e.stopPropagation()}>
-                            <div className="flex items-center justify-end gap-1.5">
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                disabled={!canEdit}
-                                title={canEdit ? '编辑监听规则' : '下载监听不支持编辑'}
-                                onClick={() => openEditDrawer(w)}
-                              >
-                                <Pencil className="w-3 h-3" />
-                                编辑
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => deleteMutation.mutate(w.id)}
-                                title="删除"
-                                aria-label="删除监听"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </Button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-end gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={!canEdit}
+                            title={canEdit ? t('edit') : watchCopy(lang, 'downloadReadOnly')}
+                            onClick={() => openEditDrawer(w)}
+                          >
+                            <Pencil className="w-3 h-3" />
+                            {t('edit')}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => deleteMutation.mutate(w.id)}
+                            title={t('delete')}
+                            aria-label={t('delete')}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             )}
           </Card>
         </div>
@@ -616,27 +711,29 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                 <div className="flex items-center justify-between">
                   <h2 className="text-[15px] font-semibold flex items-center gap-2">
                     <Clock className="w-4 h-4 text-[var(--color-status-archive-text)]" />
-                    评论区延迟抓取队列
+                    {t('deferredQueueTitle')}
                   </h2>
                   {selectedWatchId && (
                     <Button size="sm" variant="ghost" onClick={() => selectWatch(null)}>
-                      取消选择
+                      {t('cancel')}
                     </Button>
                   )}
                 </div>
                 {!selectedWatchId ? (
                   <div className="py-10 text-center text-[13px] text-muted">
-                    请先在左侧点击选择一条监听规则
+                    {t('selectWatchHint')}
                   </div>
                 ) : (
                   <div className="space-y-2 overflow-y-auto">
                     {deferredQuery.isError ? (
                       <div className="py-8 text-center text-[13px] text-[var(--color-status-danger-text)]">
-                        读取延迟队列失败：{(deferredQuery.error as Error).message}
+                        {watchCopy(lang, 'deferredError', { error: deferredQuery.error.message })}
                       </div>
+                    ) : deferredQuery.isPending ? (
+                      <div role="status" className="py-8 text-center text-[13px] text-muted">{watchCopy(lang, 'deferredLoading')}</div>
                     ) : deferredCaptures.length === 0 ? (
                       <div className="py-8 text-center text-[13px] text-muted">
-                        该监听暂无延迟抓取队列
+                        {watchCopy(lang, 'deferredEmpty')}
                       </div>
                     ) : (
                       deferredCaptures.slice(validLocalOffset, localEnd).map((cap) => {
@@ -649,11 +746,11 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                               </span>
                               <StatusBadge
                                 kind={eventStatusKind(cap.status)}
-                                label={deferredStatusLabel(cap.status)}
+                                label={deferredStatusLabel(lang, cap.status)}
                               />
                             </div>
                             <div className="text-[12px] text-secondary">
-                              计划时间：{formatTime(new Date(cap.due_at * 1000).toISOString())}
+                              {watchCopy(lang, 'scheduledAt', { time: formatTime(new Date(cap.due_at * 1000).toISOString()) })}
                             </div>
                             {cap.error_message && (
                               <div className="text-[12px] text-[var(--color-status-danger-text)]">
@@ -675,7 +772,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                                       })
                                     }
                                   >
-                                    立即抓取
+                                    {watchCopy(lang, 'captureNow')}
                                   </Button>
                                 )}
                                 {actions.includes('retry') && (
@@ -691,7 +788,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                                       })
                                     }
                                   >
-                                    重试
+                                    {t('retry')}
                                   </Button>
                                 )}
                                 {actions.includes('cancel') && (
@@ -707,7 +804,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                                       })
                                     }
                                   >
-                                    取消
+                                    {t('cancel')}
                                   </Button>
                                 )}
                               </div>
@@ -730,27 +827,32 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
               </>
             ) : tab === 'download' ? (
               <>
-                <h2 className="text-[15px] font-semibold">
-                  监听下载任务 {selectedWatch ? `· ${selectedWatch.source_link}` : ''}
+                <h2 className="text-[15px] font-semibold wrap-anywhere">
+                  {t('watchDownloadTasksTitle')} {selectedWatch ? `· ${selectedWatch.source_link}` : ''}
                 </h2>
                 {!selectedWatchId ? (
                   <div className="py-10 text-center text-[13px] text-muted">
-                    请在左侧选择一条监听规则查看触发的下载任务
+                    {t('selectWatchHint')}
                   </div>
                 ) : (
                   <div className="space-y-2 overflow-y-auto">
                     {downloadCounts && (
                       <div className="text-[12px] text-secondary mono">
-                        进行/排队 {downloadCounts.active ?? 0} · 完成 {downloadCounts.completed ?? 0} · 失败{' '}
-                        {downloadCounts.failed ?? 0}
+                        {watchCopy(lang, 'downloadCounts', {
+                          active: downloadCounts.active ?? 0,
+                          complete: downloadCounts.completed ?? 0,
+                          failed: downloadCounts.failed ?? 0,
+                        })}
                       </div>
                     )}
                     {downloadTasksQuery.isError ? (
                       <div className="py-8 text-center text-[13px] text-[var(--color-status-danger-text)]">
-                        读取下载任务失败：{(downloadTasksQuery.error as Error).message}
+                        {watchCopy(lang, 'downloadsError', { error: downloadTasksQuery.error.message })}
                       </div>
+                    ) : downloadTasksQuery.isPending ? (
+                      <div role="status" className="py-8 text-center text-[13px] text-muted">{watchCopy(lang, 'downloadsLoading')}</div>
                     ) : allDownloadTasks.length === 0 ? (
-                      <div className="py-8 text-center text-[13px] text-muted">暂无关联下载任务</div>
+                      <div className="py-8 text-center text-[13px] text-muted">{watchCopy(lang, 'downloadsEmpty')}</div>
                     ) : (
                       allDownloadTasks.slice(validLocalOffset, localEnd).map((t: TaskModel) => (
                         <div key={t.id} className="rounded-[8px] bg-subtle p-2.5 space-y-1">
@@ -781,7 +883,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
               <>
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-[15px] font-semibold truncate">
-                    {selectedWatch ? `监听事件流 · ${selectedWatch.source_link}` : '监听事件流'}
+                    {selectedWatch ? `${t('watchEventStreamTitle')} · ${selectedWatch.source_link}` : t('watchEventStreamTitle')}
                   </h2>
                   <span
                     className={`text-[11px] whitespace-nowrap ${
@@ -798,17 +900,17 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                 {!selectedWatchId ? (
                   <div className="py-12 text-center text-[13px] text-muted flex flex-col items-center gap-2">
                     <Eye className="w-6 h-6 opacity-50" />
-                    点击左侧任意监听行查看实时转发事件流
+                    {t('selectWatchEventsHint')}
                   </div>
                 ) : (
                   <>
                     <div className="flex flex-wrap items-center gap-1.5">
                       {(
                         [
-                          ['', '全部'],
-                          ['success', '成功'],
-                          ['skipped', '跳过'],
-                          ['failure', '失败'],
+                          ['', t('filterAll')],
+                          ['success', t('filterSuccess')],
+                          ['skipped', t('filterSkipped')],
+                          ['failure', t('filterFailed')],
                         ] as const
                       ).map(([k, lbl]) => {
                         const count =
@@ -840,12 +942,12 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                     <div className="space-y-1.5 overflow-y-auto flex-1">
                       {eventsQuery.isError ? (
                         <div className="py-8 text-center text-[13px] text-[var(--color-status-danger-text)]">
-                          读取事件流失败：{(eventsQuery.error as Error).message}
+                          {watchCopy(lang, 'eventsError', { error: eventsQuery.error.message })}
                         </div>
                       ) : eventsLoading ? (
-                        <div role="status" className="py-8 text-center text-[13px] text-muted">正在读取事件流…</div>
+                        <div role="status" className="py-8 text-center text-[13px] text-muted">{watchCopy(lang, 'eventsLoading')}</div>
                       ) : (eventsQuery.data?.events ?? []).length === 0 ? (
-                        <div className="py-8 text-center text-[13px] text-muted">暂无事件记录</div>
+                        <div className="py-8 text-center text-[13px] text-muted">{watchCopy(lang, 'eventsEmpty')}</div>
                       ) : (
                         (eventsQuery.data?.events ?? []).map((ev) => (
                           <div key={ev.id} className="rounded-[8px] bg-subtle px-2.5 py-2 space-y-1">
@@ -886,7 +988,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
       {/* Create / Edit Drawer */}
       <Drawer
         open={createOpen}
-        title={editingWatch ? '编辑监听规则' : '新建实时监听'}
+        title={watchCopy(lang, editingWatch ? 'editTitle' : 'createTitle')}
         widthClass="max-w-[480px]"
         onClose={() => {
           setCreateOpen(false);
@@ -903,14 +1005,14 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                 setFormError('');
               }}
             >
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant="primary"
               disabled={createMutation.isPending}
               onClick={handleSaveWatch}
             >
-              {editingWatch ? '保存修改' : '创建监听'}
+              {watchCopy(lang, editingWatch ? 'saveChanges' : 'create')}
             </Button>
           </>
         }
@@ -924,12 +1026,15 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
         {partialCreate && (
           <div className="flex items-start gap-2 rounded-[8px] border border-[var(--color-status-warning-text)]/40 bg-[var(--color-status-warning-bg)] px-3 py-2 text-[12px] text-[var(--color-status-warning-text)]">
             <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
-            <span className="break-words">{partialCreate.message}。已保留未创建来源，可直接重试。</span>
+            <span className="break-words">{watchCopy(lang, 'partialCreate', {
+              created: partialCreate.created, total: partialCreate.total,
+              source: partialCreate.failedSource, error: partialCreate.reason,
+            })}</span>
           </div>
         )}
         <div className="space-y-1.5">
           <label htmlFor="watch-form-type" className="text-[12px] text-secondary">
-            监听类型
+            {watchCopy(lang, 'type')}
           </label>
           <Select
             id="watch-form-type"
@@ -937,13 +1042,13 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
             disabled={Boolean(editingWatch)}
             onChange={(e) => setFormType(e.target.value as 'download' | 'forward')}
           >
-            <option value="forward">监听转发（实时转发到 PikPak / 目标频道）</option>
-            <option value="download">监听下载（实时下载到本地）</option>
+            <option value="forward">{watchCopy(lang, 'forwardOption')}</option>
+            <option value="download">{watchCopy(lang, 'downloadOption')}</option>
           </Select>
         </div>
         <div className="space-y-1.5">
           <label htmlFor="watch-form-sources" className="text-[12px] text-secondary">
-            来源频道链接（每行一个{editingWatch ? '，编辑仅支持单个来源' : ''}）
+            {watchCopy(lang, editingWatch ? 'sourceEdit' : 'sourceCreate')}
           </label>
           <Textarea
             id="watch-form-sources"
@@ -956,7 +1061,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
         {formType === 'forward' && (
           <div className="space-y-1.5">
             <label htmlFor="watch-form-target" className="text-[12px] text-secondary">
-              目标频道链接
+              {watchCopy(lang, 'target')}
             </label>
             <Input
               id="watch-form-target"
@@ -970,13 +1075,13 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
           {formType === 'forward' && (
             <>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px]">包含评论区（延迟抓取）</span>
-                <Toggle checked={includeComment} onChange={setIncludeComment} label="包含评论区" />
+                <span className="text-[13px]">{watchCopy(lang, 'comments')}</span>
+                <Toggle checked={includeComment} onChange={setIncludeComment} label={watchCopy(lang, 'comments')} />
               </div>
               {includeComment && (
                 <div className="space-y-1">
                   <label htmlFor="watch-form-delay" className="text-[12px] text-secondary">
-                    延迟分钟数（0–1440；留空继承全局设置）
+                    {watchCopy(lang, 'delay')}
                   </label>
                   <Input
                     id="watch-form-delay"
@@ -986,42 +1091,42 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                     step={1}
                     value={commentDelay}
                     onChange={(e) => setCommentDelay(e.target.value)}
-                    placeholder="继承全局设置"
+                    placeholder={watchCopy(lang, 'inherit')}
                     className="mono"
                   />
                 </div>
               )}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px]">深链取片（StartBot 解析）</span>
-                <Toggle checked={resolveDeepLink} onChange={setResolveDeepLink} label="深链取片" />
+                <span className="text-[13px]">{watchCopy(lang, 'deepLinks')}</span>
+                <Toggle checked={resolveDeepLink} onChange={setResolveDeepLink} label={watchCopy(lang, 'deepLinks')} />
               </div>
             </>
           )}
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px]">按作者归档</span>
-            <Toggle checked={archiveByAuthor} onChange={setArchiveByAuthor} label="按作者归档" />
+            <span className="text-[13px]">{watchCopy(lang, 'archiveByAuthor')}</span>
+            <Toggle checked={archiveByAuthor} onChange={setArchiveByAuthor} label={watchCopy(lang, 'archiveByAuthor')} />
           </div>
           <div className="space-y-1.5">
             <label htmlFor="watch-form-title-source" className="text-[12px] text-secondary">
-              归档标题来源
+              {watchCopy(lang, 'archiveTitle')}
             </label>
             <Select
               id="watch-form-title-source"
               value={archiveTitleSource}
               onChange={(e) => setArchiveTitleSource(e.target.value)}
             >
-              {ARCHIVE_TITLE_SOURCE_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
+              {ARCHIVE_TITLE_SOURCE_OPTIONS.map((value) => (
+                <option key={value} value={value}>
+                  {watchCopy(lang, value)}
                 </option>
               ))}
             </Select>
             <p className="text-[11px] text-muted leading-normal">
-              控制叶子目录摘要优先取标题、标签或正文，与按作者归档独立。
+              {watchCopy(lang, 'archiveTitleHint')}
             </p>
           </div>
           <div className="space-y-2 border-t border-line pt-2.5">
-            <div className="text-[12px] text-secondary">媒体类型允许范围</div>
+            <div className="text-[12px] text-secondary">{watchCopy(lang, 'allowedMedia')}</div>
             <div className="flex flex-wrap gap-2">
               {(['inherit', 'custom'] as const).map((mode) => (
                 <label key={mode} className="inline-flex items-center gap-1.5 text-[12px] text-primary cursor-pointer">
@@ -1032,13 +1137,13 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                     checked={mediaTypes.mode === mode}
                     onChange={() => setMediaTypes((prev) => setMediaTypesMode(prev, mode))}
                   />
-                  {mode === 'inherit' ? '继承全局设置' : '仅接收指定类型'}
+                  {watchCopy(lang, mode === 'inherit' ? 'inherit' : 'customMedia')}
                 </label>
               ))}
             </div>
             {mediaTypes.mode === 'custom' && (
               <>
-                <div className="flex flex-wrap gap-2" role="group" aria-label="媒体类型">
+                <div className="flex flex-wrap gap-2" role="group" aria-label={watchCopy(lang, 'mediaTypes')}>
                   {mediaTypeOptions.map((option) => {
                     const active = mediaTypes.selected.includes(option.value);
                     return (
@@ -1062,11 +1167,13 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                 </div>
                 {mediaTypes.hasUnknownKeys && (
                   <p className="text-[11px] text-muted leading-normal">
-                    原规则还包含当前选择器未展示的媒体类型键，保存时会原样保留。
+                    {watchCopy(lang, 'preserveMedia')}
                   </p>
                 )}
                 <p className="text-[11px] text-muted leading-normal">
-                  当前保存：{Object.entries(mediaTypesPayload(mediaTypes) || {}).filter(([, on]) => on).map(([k]) => k).join('、') || '无（全部类型均被关闭）'}
+                  {watchCopy(lang, 'savedMedia', {
+                    types: mediaTypes.selected.join(lang === 'zh' ? '、' : ', ') || watchCopy(lang, 'noMedia'),
+                  })}
                 </p>
               </>
             )}

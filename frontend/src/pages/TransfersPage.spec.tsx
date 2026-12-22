@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ToastProvider } from '../components/ui';
+import { I18nProvider, useI18n } from '../contexts/I18nContext';
 import type { TasksResponse } from '../api/types';
 import { TransfersPage } from './TransfersPage';
 
@@ -31,9 +32,14 @@ function renderPage(ui: ReactNode) {
   });
   return render(
     <QueryClientProvider client={client}>
-      <ToastProvider>{ui}</ToastProvider>
+      <I18nProvider><ToastProvider>{ui}</ToastProvider></I18nProvider>
     </QueryClientProvider>,
   );
+}
+
+function LanguageToggle() {
+  const { toggleLang } = useI18n();
+  return <button onClick={toggleLang}>toggle-test-language</button>;
 }
 
 const tasksResponse: TasksResponse = {
@@ -122,6 +128,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe('TransfersPage', () => {
@@ -318,5 +325,72 @@ describe('TransfersPage', () => {
     expect(
       fetchMock.mock.calls.some(([, init]) => init?.method === 'POST'),
     ).toBe(false);
+  });
+
+  it('switches transfer tabs, forms and status badges live to English', async () => {
+    mockFetch((url) => {
+      if (url === '/api/tasks') return jsonResponse(tasksResponse);
+      return undefined;
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })}>
+        <I18nProvider>
+          <LanguageToggle />
+          <ToastProvider><TransfersPage /></ToastProvider>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    await screen.findAllByText('https://t.me/demo_channel');
+    expect(screen.getByRole('button', { name: '暂停任务 #1' })).toBeInTheDocument();
+    expect(screen.getAllByText('运行中').length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: '全部 1' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'toggle-test-language' }));
+    expect(screen.getByRole('heading', { name: 'Transfers & Downloads' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All 1' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByText('Running').length).toBeGreaterThan(0);
+    expect(screen.getByRole('columnheader', { name: 'Status' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Pause task #1' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Delete task #1' }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: 'Details' }).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Transfer Task' }));
+    expect(screen.getByLabelText('Source Link')).toBeInTheDocument();
+    expect(screen.getByLabelText('Start message ID (optional)')).toBeInTheDocument();
+    expect(screen.getByLabelText('End message ID (optional)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Target Profile')).toBeInTheDocument();
+    expect(screen.getByLabelText('Archive Title Source')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Include comments' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Use system settings' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create Task' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Channel Download' }));
+    expect(screen.getByLabelText('Channel links (one per line)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Start date (optional)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Keyword filter (optional, comma-separated)')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create Download Task' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Create Download Task' }));
+    expect(await screen.findByText('Enter at least one channel link')).toBeInTheDocument();
+    expect(screen.queryByText('请输入至少一条频道链接')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Local Upload' }));
+    expect(screen.getByLabelText('Local directory or file path')).toBeInTheDocument();
+    expect(screen.getByLabelText('Target channel link')).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'Upload subdirectories recursively' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Create Upload Task' })).toBeInTheDocument();
+  });
+
+  it('shows loading and retryable error states for transfer tasks', async () => {
+    let rejectTasks!: (error: Error) => void;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL) => {
+      if (String(input) === '/api/tasks') return new Promise<Response>((_, reject) => { rejectTasks = reject; });
+      return Promise.reject(new Error('unexpected'));
+    }));
+    renderPage(<TransfersPage />);
+    expect(screen.getByRole('status')).toHaveTextContent('正在加载转存任务…');
+    rejectTasks(new Error('network down'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('加载转存任务失败：network down');
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
   });
 });

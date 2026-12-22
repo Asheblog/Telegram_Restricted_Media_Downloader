@@ -28,6 +28,7 @@ import {
   useToast,
 } from '../components/ui';
 import { formatTime, formatBytes } from '../lib/format';
+import { useI18n, useMessage } from '../contexts/I18nContext';
 
 type TransferSubTab = 'tasks' | 'channel-download' | 'upload' | 'operations';
 
@@ -48,14 +49,14 @@ interface OperationListResponse {
 }
 
 const MEDIA_TYPE_OPTIONS = [
-  { key: 'video', label: '视频' },
-  { key: 'photo', label: '图片' },
-  { key: 'audio', label: '音频' },
-  { key: 'document', label: '文件' },
-  { key: 'voice', label: '语音' },
-  { key: 'text', label: '文本' },
-  { key: 'animation', label: '动图' },
-  { key: 'video_note', label: '圆形视频' },
+  { key: 'video', labelKey: 'mediaTypeVideo' },
+  { key: 'photo', labelKey: 'mediaTypePhoto' },
+  { key: 'audio', labelKey: 'mediaTypeAudio' },
+  { key: 'document', labelKey: 'mediaTypeDocument' },
+  { key: 'voice', labelKey: 'mediaTypeVoice' },
+  { key: 'text', labelKey: 'mediaTypeText' },
+  { key: 'animation', labelKey: 'mediaTypeAnimation' },
+  { key: 'video_note', labelKey: 'mediaTypeVideoNote' },
 ] as const;
 
 type MediaTypeKey = (typeof MEDIA_TYPE_OPTIONS)[number]['key'];
@@ -72,9 +73,9 @@ const ALL_MEDIA_TYPES: MediaTypeSelection = {
   video_note: true,
 };
 
-const OPERATION_TYPE_LABELS: Record<string, string> = {
-  channel_download: '频道下载',
-  upload: '本地上传',
+const OPERATION_TYPE_LABEL_KEYS: Record<string, string> = {
+  channel_download: 'operationChannelDownload',
+  upload: 'operationUpload',
 };
 
 function operationTarget(op: OperationRecord): string {
@@ -88,25 +89,29 @@ interface RangeErrors {
   end?: string;
 }
 
-function validateMessageRange(startRaw: string, endRaw: string): RangeErrors {
+function validateMessageRange(
+  startRaw: string,
+  endRaw: string,
+  t: (key: string, fallback?: string) => string,
+): RangeErrors {
   const start = startRaw.trim();
   const end = endRaw.trim();
   if (!start && !end) return {};
   if (!start || !end) {
     return {
-      ...(start ? {} : { start: '起始消息 ID 必须与结束消息 ID 同时填写' }),
-      ...(end ? {} : { end: '结束消息 ID 必须与起始消息 ID 同时填写' }),
+      ...(start ? {} : { start: t('transferRangeStartPair') }),
+      ...(end ? {} : { end: t('transferRangeEndPair') }),
     };
   }
   const errors: RangeErrors = {};
   if (!/^\d+$/.test(start) || Number(start) <= 0) {
-    errors.start = '起始消息 ID 必须是正整数';
+    errors.start = t('transferRangeStartPositive');
   }
   if (!/^\d+$/.test(end) || Number(end) <= 0) {
-    errors.end = '结束消息 ID 必须是正整数';
+    errors.end = t('transferRangeEndPositive');
   }
   if (!errors.start && !errors.end && Number(end) < Number(start)) {
-    errors.end = '结束消息 ID 不能小于起始消息 ID';
+    errors.end = t('transferRangeEndOrder');
   }
   return errors;
 }
@@ -114,6 +119,8 @@ function validateMessageRange(startRaw: string, endRaw: string): RangeErrors {
 export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferSubTab }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t } = useI18n();
+  const fmt = useMessage();
   const [tab, setTab] = useState<TransferSubTab>(initialTab);
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'paused' | 'failed' | 'completed'>('all');
   const [search, setSearch] = useState('');
@@ -167,7 +174,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   const createMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post<{ task_id: number }>('/api/tasks', body),
     onSuccess: (res) => {
-      notify(`转存任务 #${res.task_id} 已创建`, 'success');
+      notify(fmt('taskCreatedToast', { id: res.task_id }), 'success');
       setCreateOpen(false);
       setSourceLink('');
       setStartId('');
@@ -185,7 +192,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
     mutationFn: ({ id, action }: { id: number; action: string }) =>
       api.post(`/api/tasks/${id}/${action}`, {}),
     onSuccess: (_d, vars) => {
-      notify(`任务 #${vars.id} 操作已提交（${vars.action}）`, 'success');
+      notify(fmt('taskActionToast', { id: vars.id, action: vars.action }), 'success');
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
       void queryClient.invalidateQueries({ queryKey: ['task-detail', vars.id] });
     },
@@ -195,7 +202,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   const deleteMutation = useMutation({
     mutationFn: (id: number) => api.delete(`/api/tasks/${id}`),
     onSuccess: (_d, id) => {
-      notify(`任务 #${id} 已删除`, 'success');
+      notify(fmt('taskDeletedToast', { id }), 'success');
       if (detailTaskId === id) setDetailTaskId(null);
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
     },
@@ -222,7 +229,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       return { created };
     },
     onSuccess: (res) => {
-      notify(`已提交 ${res.created} 个频道下载任务`, 'success');
+      notify(fmt('notifyDlSubmitted', { count: res.created }), 'success');
       setDlLinks('');
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
     },
@@ -232,7 +239,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   const uploadMutation = useMutation({
     mutationFn: (body: Record<string, unknown>) => api.post('/api/uploads', body),
     onSuccess: () => {
-      notify('本地上传任务已提交', 'success');
+      notify(t('notifyUploadSubmitted'), 'success');
       setUpLocalPath('');
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
     },
@@ -258,7 +265,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   }, [tasks, statusFilter, search]);
 
   function handleSubmitCreate() {
-    const errors = validateMessageRange(startId, endId);
+    const errors = validateMessageRange(startId, endId, t);
     setRangeErrors(errors);
     if (errors.start || errors.end) return;
     const start = startId.trim();
@@ -285,19 +292,19 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold leading-7 text-primary">转存与下载</h1>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navTransfers')}</h1>
           <p className="text-[12px] text-secondary mt-0.5">
-            统一管理转存任务、频道下载、本地上传与操作历史
+            {t('transfersSubtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" onClick={() => void queryClient.invalidateQueries()}>
             <RefreshCw className="w-3.5 h-3.5" />
-            刷新
+            {t('refresh')}
           </Button>
           <Button variant="primary" onClick={() => setCreateOpen(true)}>
             <Plus className="w-4 h-4" />
-            新建转存任务
+            {t('newTransferTask')}
           </Button>
         </div>
       </div>
@@ -306,10 +313,10 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
         value={tab}
         onChange={setTab}
         items={[
-          { key: 'tasks', label: '转存任务', badge: tasks.length },
-          { key: 'channel-download', label: '频道下载' },
-          { key: 'upload', label: '本地上传' },
-          { key: 'operations', label: '操作历史' },
+          { key: 'tasks', label: t('tabTransferTasks'), badge: tasks.length },
+          { key: 'channel-download', label: t('tabChannelDownload') },
+          { key: 'upload', label: t('tabLocalUpload') },
+          { key: 'operations', label: t('tabOperationHistory') },
         ]}
       />
 
@@ -320,16 +327,17 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
-                  ['all', `全部 ${taskStats?.total_tasks ?? tasks.length}`],
-                  ['running', `运行/排队 ${(taskStats?.running_tasks ?? 0) + (taskStats?.pending_tasks ?? 0)}`],
-                  ['paused', `已暂停 ${taskStats?.paused_tasks ?? 0}`],
-                  ['failed', `异常 ${taskStats?.failed_tasks ?? 0}`],
-                  ['completed', `已完成 ${taskStats?.completed_tasks ?? 0}`],
+                  ['all', fmt('transfersFilterAll', { count: taskStats?.total_tasks ?? tasks.length })],
+                  ['running', fmt('transfersFilterRunning', { count: (taskStats?.running_tasks ?? 0) + (taskStats?.pending_tasks ?? 0) })],
+                  ['paused', fmt('transfersFilterPaused', { count: taskStats?.paused_tasks ?? 0 })],
+                  ['failed', fmt('transfersFilterFailed', { count: taskStats?.failed_tasks ?? 0 })],
+                  ['completed', fmt('transfersFilterCompleted', { count: taskStats?.completed_tasks ?? 0 })],
                 ] as const
               ).map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
+                  aria-pressed={statusFilter === key}
                   onClick={() => setStatusFilter(key)}
                   className={
                     statusFilter === key
@@ -346,7 +354,8 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="搜索任务 ID / 链接 / 文件名..."
+                aria-label={t('searchTasksLabel')}
+                placeholder={t('searchTasksPlaceholder')}
                 className="pl-8 h-[30px]"
               />
             </div>
@@ -354,16 +363,30 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
 
           {/* Task Table / Mobile Cards */}
           <Card padded={false} className="overflow-hidden">
-            {filteredTasks.length === 0 ? (
-              <EmptyState
-                title="还没有转存任务"
-                description="点击右上角「新建转存任务」创建第一个任务。"
-                action={
-                  <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
-                    + 新建转存任务
-                  </Button>
-                }
-              />
+            {tasksQuery.isLoading ? (
+              <div role="status" className="py-12 text-center text-[13px] text-muted">{t('tasksLoading')}</div>
+            ) : tasksQuery.isError ? (
+              <div role="alert" className="flex flex-col items-center gap-3 py-10 px-4 text-center text-[13px] text-[var(--color-status-danger-text)]">
+                <span>{t('tasksLoadError')}{(tasksQuery.error as Error).message}</span>
+                <Button size="sm" variant="secondary" onClick={() => void tasksQuery.refetch()}>{t('retry')}</Button>
+              </div>
+            ) : filteredTasks.length === 0 ? (
+              tasks.length === 0 ? (
+                <EmptyState
+                  title={t('emptyTasksTitle')}
+                  description={t('emptyTasksDesc')}
+                  action={
+                    <Button size="sm" variant="primary" onClick={() => setCreateOpen(true)}>
+                      + {t('newTransferTask')}
+                    </Button>
+                  }
+                />
+              ) : (
+                <EmptyState
+                  title={t('emptyFilteredTasksTitle')}
+                  description={t('emptyFilteredTasksDesc')}
+                />
+              )
             ) : (
               <>
                 {/* Desktop Table */}
@@ -371,13 +394,13 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="bg-subtle text-[12px] text-muted">
-                        <th className="py-2.5 px-3.5 font-normal">ID</th>
-                        <th className="py-2.5 px-3 font-normal">来源链接 / 内容</th>
-                        <th className="py-2.5 px-3 font-normal">目标配置</th>
-                        <th className="py-2.5 px-3 font-normal">进度</th>
-                        <th className="py-2.5 px-3 font-normal">状态</th>
-                        <th className="py-2.5 px-3 font-normal">更新时间</th>
-                        <th className="py-2.5 px-3.5 font-normal text-right">操作</th>
+                        <th className="py-2.5 px-3.5 font-normal">{t('colId')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colSourceContent')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colTargetProfile')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colProgress')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colStatus')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colUpdatedAt')}</th>
+                        <th className="py-2.5 px-3.5 font-normal text-right">{t('colActions')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -418,18 +441,20 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                                 <Button
                                   size="sm"
                                   variant="secondary"
+                                  aria-label={fmt('pauseTaskAria', { id: task.id })}
                                   onClick={() => actionMutation.mutate({ id: task.id, action: 'pause' })}
                                 >
-                                  <Pause className="w-3 h-3" />
+                                  <Pause aria-hidden="true" className="w-3 h-3" />
                                 </Button>
                               )}
                               {task.can_resume && (
                                 <Button
                                   size="sm"
                                   variant="secondary"
+                                  aria-label={fmt('resumeTaskAria', { id: task.id })}
                                   onClick={() => actionMutation.mutate({ id: task.id, action: 'resume' })}
                                 >
-                                  <Play className="w-3 h-3" />
+                                  <Play aria-hidden="true" className="w-3 h-3" />
                                 </Button>
                               )}
                               {task.can_retry && (
@@ -438,21 +463,21 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                                   variant="primary"
                                   onClick={() => actionMutation.mutate({ id: task.id, action: 'retry-failed' })}
                                 >
-                                  重试
+                                  {t('retry')}
                                 </Button>
                               )}
                               <Button size="sm" variant="secondary" onClick={() => setDetailTaskId(task.id)}>
-                                详情
+                                {t('detail')}
                               </Button>
                               {task.can_delete && (
                                 <Button
                                   size="sm"
                                   variant="ghost"
                                   onClick={() => deleteMutation.mutate(task.id)}
-                                  aria-label={`删除任务 #${task.id}`}
-                                  title="删除任务"
+                                  aria-label={fmt('deleteTaskAria', { id: task.id })}
+                                  title={t('deleteTaskTitle')}
                                 >
-                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
                                 </Button>
                               )}
                             </div>
@@ -484,31 +509,31 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                       <div className="flex items-center justify-end gap-2 pt-1">
                         {task.can_pause && (
                           <Button size="sm" variant="secondary" onClick={() => actionMutation.mutate({ id: task.id, action: 'pause' })}>
-                            暂停
+                            {t('pause')}
                           </Button>
                         )}
                         {task.can_resume && (
                           <Button size="sm" variant="primary" onClick={() => actionMutation.mutate({ id: task.id, action: 'resume' })}>
-                            恢复
+                            {t('resume')}
                           </Button>
                         )}
                         {task.can_retry && (
                           <Button size="sm" variant="primary" onClick={() => actionMutation.mutate({ id: task.id, action: 'retry-failed' })}>
-                            重试
+                            {t('retry')}
                           </Button>
                         )}
                         <Button size="sm" variant="secondary" onClick={() => setDetailTaskId(task.id)}>
-                          详情
+                          {t('detail')}
                         </Button>
                         {task.can_delete && (
                           <Button
                             size="sm"
                             variant="ghost"
                             onClick={() => deleteMutation.mutate(task.id)}
-                            aria-label={`删除任务 #${task.id}`}
-                            title="删除任务"
+                            aria-label={fmt('deleteTaskAria', { id: task.id })}
+                            title={t('deleteTaskTitle')}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
                           </Button>
                         )}
                       </div>
@@ -525,11 +550,12 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
         <Card className="max-w-2xl space-y-4">
           <h2 className="text-[15px] font-semibold flex items-center gap-2">
             <Download className="w-4 h-4 text-accent" />
-            创建频道下载任务
+            {t('channelDownloadTitle')}
           </h2>
           <div className="space-y-1.5">
-            <label className="text-[12px] text-secondary">频道链接（每行一个）</label>
+            <label htmlFor="transfer-dl-links" className="text-[12px] text-secondary">{t('channelLinksLabel')}</label>
             <Textarea
+              id="transfer-dl-links"
               rows={4}
               value={dlLinks}
               onChange={(e) => setDlLinks(e.target.value)}
@@ -538,21 +564,21 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
-              <label className="text-[12px] text-secondary">起始时间（可选）</label>
-              <Input value={dlStartTime} onChange={(e) => setDlStartTime(e.target.value)} placeholder="YYYY-MM-DD" />
+              <label htmlFor="transfer-dl-start" className="text-[12px] text-secondary">{t('dlStartLabel')}</label>
+              <Input id="transfer-dl-start" value={dlStartTime} onChange={(e) => setDlStartTime(e.target.value)} placeholder="YYYY-MM-DD" />
             </div>
             <div className="space-y-1">
-              <label className="text-[12px] text-secondary">结束时间（可选）</label>
-              <Input value={dlEndTime} onChange={(e) => setDlEndTime(e.target.value)} placeholder="YYYY-MM-DD" />
+              <label htmlFor="transfer-dl-end" className="text-[12px] text-secondary">{t('dlEndLabel')}</label>
+              <Input id="transfer-dl-end" value={dlEndTime} onChange={(e) => setDlEndTime(e.target.value)} placeholder="YYYY-MM-DD" />
             </div>
           </div>
           <div className="space-y-1.5">
-            <label className="text-[12px] text-secondary">关键词过滤（可选，逗号分隔）</label>
-            <Input value={dlKeywords} onChange={(e) => setDlKeywords(e.target.value)} placeholder="留空不过滤" />
+            <label htmlFor="transfer-dl-keywords" className="text-[12px] text-secondary">{t('dlKeywordsLabel')}</label>
+            <Input id="transfer-dl-keywords" value={dlKeywords} onChange={(e) => setDlKeywords(e.target.value)} placeholder={t('dlKeywordsPlaceholder')} />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[13px]">包含评论区</span>
-            <Toggle checked={dlComment} onChange={setDlComment} label="包含评论区" />
+            <span className="text-[13px]">{t('includeCommentAria')}</span>
+            <Toggle checked={dlComment} onChange={setDlComment} label={t('includeCommentAria')} />
           </div>
           <div className="flex justify-end">
             <Button
@@ -561,7 +587,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
               onClick={() => {
                 const links = dlLinks.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
                 if (!links.length) {
-                  notify('请输入至少一条频道链接', 'warning');
+                  notify(t('notifyDlLinksRequired'), 'warning');
                   return;
                 }
                 const dateRange =
@@ -583,7 +609,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                 });
               }}
             >
-              创建下载任务
+              {t('createDownloadTask')}
             </Button>
           </div>
         </Card>
@@ -593,27 +619,29 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
         <Card className="max-w-2xl space-y-4">
           <h2 className="text-[15px] font-semibold flex items-center gap-2">
             <Upload className="w-4 h-4 text-accent" />
-            本地上传任务
+            {t('uploadTitle')}
           </h2>
           <div className="space-y-1.5">
-            <label className="text-[12px] text-secondary">本地目录或文件路径</label>
+            <label htmlFor="transfer-up-path" className="text-[12px] text-secondary">{t('upLocalPathLabel')}</label>
             <Input
+              id="transfer-up-path"
               value={upLocalPath}
               onChange={(e) => setUpLocalPath(e.target.value)}
-              placeholder="/app/downloads 或具体文件路径"
+              placeholder={t('upLocalPathPlaceholder')}
             />
           </div>
           <div className="space-y-1.5">
-            <label className="text-[12px] text-secondary">目标频道链接</label>
+            <label htmlFor="transfer-up-target" className="text-[12px] text-secondary">{t('upTargetLinkLabel')}</label>
             <Input
+              id="transfer-up-target"
               value={upTargetLink}
               onChange={(e) => setUpTargetLink(e.target.value)}
               placeholder="https://t.me/your_channel"
             />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[13px]">递归上传子目录</span>
-            <Toggle checked={upRecursive} onChange={setUpRecursive} label="递归上传子目录" />
+            <span className="text-[13px]">{t('upRecursiveLabel')}</span>
+            <Toggle checked={upRecursive} onChange={setUpRecursive} label={t('upRecursiveLabel')} />
           </div>
           <div className="flex justify-end">
             <Button
@@ -621,7 +649,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
               disabled={uploadMutation.isPending}
               onClick={() => {
                 if (!upLocalPath.trim() || !upTargetLink.trim()) {
-                  notify('请填写本地路径与目标频道', 'warning');
+                  notify(t('notifyUploadRequired'), 'warning');
                   return;
                 }
                 uploadMutation.mutate({
@@ -631,7 +659,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                 });
               }}
             >
-              创建上传任务
+              {t('createUploadTask')}
             </Button>
           </div>
         </Card>
@@ -642,14 +670,21 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
           <div className="px-4 py-3 border-b border-line flex items-center justify-between">
             <span className="text-[13px] font-semibold flex items-center gap-2">
               <History className="w-4 h-4 text-accent" />
-              最近操作历史
+              {t('recentOperations')}
             </span>
             <Button size="sm" variant="secondary" onClick={() => void opsQuery.refetch()}>
-              刷新
+              {t('refresh')}
             </Button>
           </div>
-          {(opsQuery.data?.operations ?? []).length === 0 ? (
-            <EmptyState title="暂无操作记录" />
+          {opsQuery.isLoading ? (
+            <div role="status" className="py-12 text-center text-[13px] text-muted">{t('loading')}</div>
+          ) : opsQuery.isError ? (
+            <div role="alert" className="flex flex-col items-center gap-3 py-10 px-4 text-center text-[13px] text-[var(--color-status-danger-text)]">
+              <span>{t('operationsLoadError')}{(opsQuery.error as Error).message}</span>
+              <Button size="sm" variant="secondary" onClick={() => void opsQuery.refetch()}>{t('retry')}</Button>
+            </div>
+          ) : (opsQuery.data?.operations ?? []).length === 0 ? (
+            <EmptyState title={t('emptyOperations')} />
           ) : (
             <div className="divide-y divide-line-subtle">
               {(opsQuery.data?.operations ?? []).map((op, i) => {
@@ -659,7 +694,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="text-[13px] font-medium">
-                          {OPERATION_TYPE_LABELS[op.type] || op.type || '操作'}
+                          {OPERATION_TYPE_LABEL_KEYS[op.type] ? t(OPERATION_TYPE_LABEL_KEYS[op.type]) : op.type || t('operationFallback')}
                         </span>
                         <StatusBadge status={op.status} />
                       </div>
@@ -687,26 +722,26 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       {/* Create Transfer Drawer */}
       <Drawer
         open={createOpen}
-        title="新建转存任务"
-        subtitle="支持消息/频道/私有合集链接，按需开启深链取片与评论区抓取"
+        title={t('createTransferTitle')}
+        subtitle={t('createTransferSubtitle')}
         onClose={() => setCreateOpen(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCreateOpen(false)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant="primary"
               disabled={createMutation.isPending}
               onClick={handleSubmitCreate}
             >
-              {createMutation.isPending ? '创建中…' : '创建任务'}
+              {createMutation.isPending ? t('creating') : t('createTask')}
             </Button>
           </>
         }
       >
         <div className="space-y-1.5">
-          <label htmlFor="transfer-source-link" className="text-[12px] text-secondary">来源链接</label>
+          <label htmlFor="transfer-source-link" className="text-[12px] text-secondary">{t('sourceLinkLabel')}</label>
           <Input
             id="transfer-source-link"
             value={sourceLink}
@@ -714,13 +749,13 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
             placeholder="https://t.me/channel/123"
           />
           <div className="text-[11px] text-muted">
-            频道根链接留空起止消息 ID 时，服务端会在创建任务时自动检测消息范围。
+            {t('sourceLinkHint')}
           </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-1.5">
-            <label htmlFor="transfer-start-id" className="text-[12px] text-secondary">起始消息 ID（可选）</label>
+            <label htmlFor="transfer-start-id" className="text-[12px] text-secondary">{t('startIdLabel')}</label>
             <Input
               id="transfer-start-id"
               value={startId}
@@ -728,7 +763,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                 setStartId(e.target.value);
                 if (rangeErrors.start) setRangeErrors((prev) => ({ ...prev, start: undefined }));
               }}
-              placeholder="留空自动检测"
+              placeholder={t('startIdPlaceholder')}
               className="mono"
               aria-invalid={Boolean(rangeErrors.start)}
               aria-describedby={rangeErrors.start ? 'transfer-start-error' : undefined}
@@ -740,7 +775,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
             )}
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="transfer-end-id" className="text-[12px] text-secondary">结束消息 ID（可选）</label>
+            <label htmlFor="transfer-end-id" className="text-[12px] text-secondary">{t('endIdLabel')}</label>
             <Input
               id="transfer-end-id"
               value={endId}
@@ -748,7 +783,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                 setEndId(e.target.value);
                 if (rangeErrors.end) setRangeErrors((prev) => ({ ...prev, end: undefined }));
               }}
-              placeholder="与起始 ID 配对"
+              placeholder={t('endIdPlaceholder')}
               className="mono"
               aria-invalid={Boolean(rangeErrors.end)}
               aria-describedby={rangeErrors.end ? 'transfer-end-error' : undefined}
@@ -762,51 +797,51 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="transfer-target-profile" className="text-[12px] text-secondary">目标配置</label>
+          <label htmlFor="transfer-target-profile" className="text-[12px] text-secondary">{t('colTargetProfile')}</label>
           <Select id="transfer-target-profile" value={targetProfile} onChange={(e) => setTargetProfile(e.target.value)}>
-            <option value="pikpak">PikPak 文档转存（按来源频道归档）</option>
-            <option value="telegram">通用 Telegram 目标</option>
+            <option value="pikpak">{t('profilePikpakOption')}</option>
+            <option value="telegram">{t('profileTelegramOption')}</option>
           </Select>
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="transfer-target-link" className="text-[12px] text-secondary">目标链接</label>
+          <label htmlFor="transfer-target-link" className="text-[12px] text-secondary">{t('targetLinkLabel')}</label>
           <Input id="transfer-target-link" value={targetLink} onChange={(e) => setTargetLink(e.target.value)} />
         </div>
 
         <div className="rounded-[8px] border border-line p-3 space-y-2.5">
           <div className="flex items-center justify-between">
-            <span className="text-[13px]">包含评论区（延迟抓取回复）</span>
-            <Toggle checked={includeComment} onChange={setIncludeComment} label="包含评论区" />
+            <span className="text-[13px]">{t('includeCommentLabel')}</span>
+            <Toggle checked={includeComment} onChange={setIncludeComment} label={t('includeCommentAria')} />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[13px]">深链取片（StartBot 解析）</span>
-            <Toggle checked={resolveDeepLink} onChange={setResolveDeepLink} label="深链取片" />
+            <span className="text-[13px]">{t('resolveDeepLinkLabel')}</span>
+            <Toggle checked={resolveDeepLink} onChange={setResolveDeepLink} label={t('resolveDeepLinkAria')} />
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-[13px]">按作者归档（Archive Author）</span>
-            <Toggle checked={archiveByAuthor} onChange={setArchiveByAuthor} label="按作者归档" />
+            <span className="text-[13px]">{t('archiveByAuthorLabel')}</span>
+            <Toggle checked={archiveByAuthor} onChange={setArchiveByAuthor} label={t('archiveByAuthorAria')} />
           </div>
           <div className="space-y-1.5">
             <label htmlFor="transfer-archive-title-source" className="text-[12px] text-secondary">
-              归档标题来源
+              {t('archiveTitleSourceLabel')}
             </label>
             <Select
               id="transfer-archive-title-source"
               value={archiveTitleSource}
               onChange={(e) => setArchiveTitleSource(e.target.value)}
             >
-              <option value="auto">自动</option>
-              <option value="title">优先标题</option>
-              <option value="hashtag">优先标签</option>
-              <option value="body">优先正文</option>
+              <option value="auto">{t('archiveTitleAuto')}</option>
+              <option value="title">{t('archiveTitleTitle')}</option>
+              <option value="hashtag">{t('archiveTitleHashtag')}</option>
+              <option value="body">{t('archiveTitleBody')}</option>
             </Select>
             <div className="text-[11px] text-muted">
-              控制叶子目录摘要优先取标题、标签或正文；与按作者归档无关，默认自动。
+              {t('archiveTitleHint')}
             </div>
           </div>
           <fieldset className="space-y-2">
-            <legend className="text-[12px] text-secondary mb-1.5">媒体类型</legend>
+            <legend className="text-[12px] text-secondary mb-1.5">{t('mediaTypesLegend')}</legend>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
@@ -817,7 +852,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                   onChange={() => setMediaTypesMode('inherit')}
                   className="h-4 w-4 accent-[var(--color-brand-primary)] cursor-pointer"
                 />
-                <span>使用系统设置</span>
+                <span>{t('mediaTypesInherit')}</span>
               </label>
               <label className="inline-flex items-center gap-2 cursor-pointer">
                 <input
@@ -828,11 +863,11 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                   onChange={() => setMediaTypesMode('custom')}
                   className="h-4 w-4 accent-[var(--color-brand-primary)] cursor-pointer"
                 />
-                <span>自定义</span>
+                <span>{t('mediaTypesCustom')}</span>
               </label>
             </div>
             <div className="text-[11px] text-muted">
-              自定义时整表替换系统设置；默认继承全局允许的媒体类型。
+              {t('mediaTypesHint')}
             </div>
             {mediaTypesMode === 'custom' && (
               <div className="grid grid-cols-2 gap-x-4 gap-y-2 pt-1 sm:grid-cols-4">
@@ -849,7 +884,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                       }
                       className="h-4 w-4 accent-[var(--color-brand-primary)] cursor-pointer"
                     />
-                    <span>{option.label}</span>
+                    <span>{t(option.labelKey)}</span>
                   </label>
                 ))}
               </div>
@@ -861,7 +896,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       {/* Task Detail Drawer */}
       <Drawer
         open={detailTaskId !== null}
-        title={detail ? `任务详情 #${detail.task.id}` : `任务详情 #${detailTaskId ?? ''}`}
+        title={detail ? fmt('taskDetailTitle', { id: detail.task.id }) : fmt('taskDetailTitle', { id: detailTaskId ?? '' })}
         subtitle={detail?.task.source_link}
         onClose={() => setDetailTaskId(null)}
         widthClass="max-w-[540px]"
@@ -870,36 +905,43 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
             <div className="flex gap-2 w-full justify-end">
               {detail.task.can_pause && (
                 <Button variant="secondary" onClick={() => actionMutation.mutate({ id: detail.task.id, action: 'pause' })}>
-                  暂停
+                  {t('pause')}
                 </Button>
               )}
               {detail.task.can_resume && (
                 <Button variant="primary" onClick={() => actionMutation.mutate({ id: detail.task.id, action: 'resume' })}>
-                  恢复
+                  {t('resume')}
                 </Button>
               )}
               {detail.task.can_retry && (
                 <Button variant="primary" onClick={() => actionMutation.mutate({ id: detail.task.id, action: 'retry-failed' })}>
-                  重试失败项
+                  {t('retryFailedItems')}
                 </Button>
               )}
             </div>
           ) : undefined
         }
       >
-        {detailQuery.isLoading || !detail ? (
-          <div className="text-center py-8 text-muted">加载中…</div>
+        {detailQuery.isLoading ? (
+          <div role="status" className="text-center py-8 text-muted">{t('loading')}</div>
+        ) : detailQuery.isError ? (
+          <div role="alert" className="flex flex-col items-center gap-3 py-8 text-center text-[13px] text-[var(--color-status-danger-text)]">
+            <span>{t('taskDetailLoadError')}{(detailQuery.error as Error).message}</span>
+            <Button size="sm" variant="secondary" onClick={() => void detailQuery.refetch()}>{t('retry')}</Button>
+          </div>
+        ) : !detail ? (
+          <div className="text-center py-8 text-muted">{t('empty')}</div>
         ) : (
           <>
             <div className="grid grid-cols-2 gap-2.5 text-[12px]">
               <div className="rounded-[8px] bg-subtle p-2.5">
-                <div className="text-muted">状态</div>
+                <div className="text-muted">{t('colStatus')}</div>
                 <div className="mt-1">
                   <StatusBadge status={detail.task.status} />
                 </div>
               </div>
               <div className="rounded-[8px] bg-subtle p-2.5">
-                <div className="text-muted">总进度</div>
+                <div className="text-muted">{t('totalProgress')}</div>
                 <div className="mono text-[15px] font-semibold mt-1">
                   {detail.task.completed_items} / {detail.task.total_items} ({detail.task.progress_percent}%)
                 </div>
@@ -919,7 +961,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
 
             <div>
               <div className="text-[13px] font-semibold mb-2">
-                转存项列表 ({detail.items?.length ?? 0})
+                {fmt('transferItemsTitle', { count: detail.items?.length ?? 0 })}
               </div>
               <div className="space-y-1.5">
                 {(detail.items ?? []).slice(0, 60).map((item) => (
@@ -942,7 +984,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
 
             <div>
               <div className="text-[13px] font-semibold mb-2">
-                最近事件 ({detail.events?.length ?? 0})
+                {fmt('recentEventsTitle', { count: detail.events?.length ?? 0 })}
               </div>
               <div className="space-y-1">
                 {(detail.events ?? []).slice(0, 30).map((ev) => (

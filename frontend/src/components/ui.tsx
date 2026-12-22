@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { Check, Info, X, AlertTriangle, CheckCircle2, XCircle } from 'lucide-react';
 import clsx from 'clsx';
+import { useI18n } from '../contexts/I18nContext';
 
 // ============================================================
 // Button
@@ -132,6 +133,7 @@ export function StatusBadge({
   kind?: BadgeKind;
   className?: string;
 }) {
+  const { t } = useI18n();
   const resolvedKind = kind ?? statusToBadge(status);
   const cfg = BADGE_STYLE[resolvedKind];
   return (
@@ -146,7 +148,7 @@ export function StatusBadge({
         className="inline-block w-[6px] h-[6px] rounded-full shrink-0"
         style={{ backgroundColor: cfg.fg }}
       />
-      {label ?? cfg.label}
+      {label ?? t(`status${resolvedKind.charAt(0).toUpperCase()}${resolvedKind.slice(1)}`, cfg.label)}
     </span>
   );
 }
@@ -394,6 +396,7 @@ export function Drawer({
   children: ReactNode;
   widthClass?: string;
 }) {
+  const { t } = useI18n();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -425,7 +428,8 @@ export function Drawer({
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-[6px] text-muted hover:text-primary hover:bg-subtle cursor-pointer"
-            aria-label="关闭"
+            aria-label={t('close')}
+            title={t('close')}
           >
             <X className="w-4 h-4" />
           </button>
@@ -457,6 +461,7 @@ export function Modal({
   footer?: ReactNode;
   children: ReactNode;
 }) {
+  const { t } = useI18n();
   if (!open) return null;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -468,6 +473,8 @@ export function Modal({
             type="button"
             onClick={onClose}
             className="p-1 rounded-[6px] text-muted hover:text-primary hover:bg-subtle cursor-pointer"
+            aria-label={t('close')}
+            title={t('close')}
           >
             <X className="w-4 h-4" />
           </button>

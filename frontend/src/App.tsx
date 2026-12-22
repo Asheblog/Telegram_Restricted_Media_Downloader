@@ -19,8 +19,10 @@ import { SystemLogsPage } from './pages/SystemLogsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { pathFromView, viewFromPath, workspaceForView, type ViewKey } from './lib/routes';
 import { getSettingValue } from './lib/settingsPatch';
+import { useI18n } from './contexts/I18nContext';
 
 export function App() {
+  const { t } = useI18n();
   const [view, setView] = useState<ViewKey>(() => viewFromPath(window.location.pathname));
 
   useEffect(() => {
@@ -79,7 +81,7 @@ export function App() {
     (settingsQuery.data?.version ? String(settingsQuery.data.version) : '') ||
     (settingsQuery.data?.schema?.app_version ? String(settingsQuery.data.schema.app_version) : '') ||
     sseVersion ||
-    '0.2.274';
+    '0.2.275';
 
   const settingsData = (settingsQuery.data?.settings ?? {}) as Record<string, unknown>;
   const activeRemote =
@@ -101,10 +103,10 @@ export function App() {
       <main className="min-h-screen grid place-content-center gap-3 px-4 bg-canvas text-secondary">
         {setupQuery.isError ? (
           <>
-            <p role="alert">读取初始化状态失败：{setupQuery.error.message}</p>
-            <Button variant="secondary" onClick={() => void setupQuery.refetch()}>重试</Button>
+            <p role="alert">{t('setupLoadError')}{setupQuery.error.message}</p>
+            <Button variant="secondary" onClick={() => void setupQuery.refetch()}>{t('retry')}</Button>
           </>
-        ) : <p role="status">正在读取初始化配置…</p>}
+        ) : <p role="status">{t('setupLoading')}</p>}
       </main>
     );
   }

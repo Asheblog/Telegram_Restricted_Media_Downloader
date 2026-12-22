@@ -26,12 +26,16 @@ import {
 } from '../components/ui';
 import { formatBytes, formatSpeed } from '../lib/format';
 import { getSettingValue } from '../lib/settingsPatch';
+import { useI18n } from '../contexts/I18nContext';
 import type { ViewKey } from '../lib/routes';
 import type { MediaScanResponse } from './mediaArchiveModel';
+import { overviewCopy } from './liveAuditCopy';
 
 export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { lang, t } = useI18n();
+  const copy = overviewCopy[lang];
   const [retrying, setRetrying] = useState(false);
 
   const tasksQuery = useQuery({
@@ -66,7 +70,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
   const retryMutation = useMutation({
     mutationFn: (itemIds: number[]) => api.post('/api/media/retry', { item_ids: itemIds }),
     onSuccess: () => {
-      notify('已触发失败项重试', 'success');
+      notify(copy.retrySubmitted, 'success');
       void queryClient.invalidateQueries({ queryKey: ['tasks'] });
       void queryClient.invalidateQueries({ queryKey: ['media-scan-failed'] });
     },
@@ -114,9 +118,9 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
       {/* Single-row Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold leading-7 text-primary">工作台概览</h1>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navOverview')}</h1>
           <p className="text-[12px] text-secondary mt-0.5">
-            实时监控转存吞吐、运行中任务、监听规则与通道健康
+            {t('overviewSubtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -127,11 +131,11 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
             }}
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            刷新数据
+            {t('refreshData')}
           </Button>
           <Button variant="primary" onClick={() => onNavigate('transfers')}>
             <Plus className="w-4 h-4" />
-            新建转存任务
+            {t('newTransferTask')}
           </Button>
         </div>
       </div>
@@ -139,43 +143,45 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
       {/* 4 KPI StatCards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <Card className="space-y-1">
-          <div className="text-[12px] text-secondary">活跃转存任务</div>
+          <div className="text-[12px] text-secondary">{t('kpiActiveTasks')}</div>
           <div className="mono text-[24px] font-bold leading-[30px] text-accent">
             {(taskStats?.running_tasks ?? 0) + (taskStats?.pending_tasks ?? 0)}
           </div>
           <div className="text-[12px] text-muted">
-            {taskStats?.running_tasks ?? 0} 运行中 · {taskStats?.pending_tasks ?? 0} 排队中 · {taskStats?.paused_tasks ?? 0} 已暂停
+            {copy.taskCounts(taskStats?.running_tasks ?? 0, taskStats?.pending_tasks ?? 0, taskStats?.paused_tasks ?? 0)}
           </div>
         </Card>
         <Card className="space-y-1">
-          <div className="text-[12px] text-secondary">近 7 日下载总量</div>
+          <div className="text-[12px] text-secondary">{t('kpi7dDownloads')}</div>
           <div className="mono text-[24px] font-bold leading-[30px] text-[var(--color-status-success-text)]">
             {stats?.summary?.downloads_total ?? 0}
           </div>
           <div className="text-[12px] text-muted">
-            成功率 {stats?.summary?.success_rate ?? 0}% · 失败 {stats?.summary?.failure_count ?? 0}
+            {t('kpiSuccessRateFail')} {stats?.summary?.success_rate ?? 0}% · {t('kpiFailed')} {stats?.summary?.failure_count ?? 0}
           </div>
         </Card>
         <Card className="space-y-1">
-          <div className="text-[12px] text-secondary">已完成 / 总转存任务</div>
+          <div className="text-[12px] text-secondary">{t('kpiCompletedTotal')}</div>
           <div className="mono text-[24px] font-bold leading-[30px] text-primary">
             {taskStats?.completed_tasks ?? 0}
             <span className="text-[14px] font-normal text-muted"> / {taskStats?.total_tasks ?? 0}</span>
           </div>
           <div className="text-[12px] text-muted">
-            累计失败任务 {taskStats?.failed_tasks ?? 0} 项
+            {t('kpiTotalFailedTasks')} {taskStats?.failed_tasks ?? 0} {t('unitItems')}
           </div>
         </Card>
-        <Card
-          className="space-y-1 cursor-pointer hover:border-[var(--color-status-danger-text)]/50 transition-colors"
+        <button
+          type="button"
+          className="bg-surface border border-line rounded-[12px] p-4 space-y-1 text-left cursor-pointer hover:border-[var(--color-status-danger-text)]/50 transition-colors"
           onClick={() => onNavigate('media')}
         >
-          <div className="text-[12px] text-secondary">待处理失败项</div>
-          <div className="mono text-[24px] font-bold leading-[30px] text-[var(--color-status-danger-text)]">
-            {failedItemCount} 项
-          </div>
-          <div className="text-[12px] text-muted">点击直达媒体重试 →</div>
-        </Card>
+          <span className="block text-[12px] text-secondary">{t('kpiFailedItems')}</span>
+          <span className="text-[24px] font-bold leading-[30px] text-[var(--color-status-danger-text)] flex items-baseline gap-1">
+            <span className="mono">{failedItemCount}</span>
+            <span className="text-[13px] font-normal text-muted">{t('unitItems')}</span>
+          </span>
+          <span className="block text-[12px] text-muted">{t('kpiClickToRetry')}</span>
+        </button>
       </div>
 
       {/* Main 2-column grid */}
@@ -185,24 +191,25 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
           {/* Throughput & Media Distribution */}
           <Card className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-[15px] font-semibold text-primary">近 7 日频道吞吐分布</h2>
+              <h2 className="text-[15px] font-semibold text-primary">{t('throughputTitle')}</h2>
               <span className="mono text-[12px] text-secondary">
-                总计 {stats?.summary?.downloads_total ?? 0} 项 · 覆盖 {stats?.summary?.channels ?? 0} 个频道
+                {t('throughputSummary')} {stats?.summary?.downloads_total ?? 0} {t('unitItems')} · {t('throughputChannelsCovered')} {stats?.summary?.channels ?? 0} {t('unitChannels')}
               </span>
             </div>
 
             {chartRows.length === 0 ? (
               <div className="h-[140px] flex items-center justify-center text-[13px] text-muted">
-                暂无近 7 日频道下载统计数据
+                {t('throughputNoData')}
               </div>
             ) : (
               <div className="h-[160px] flex items-end gap-3 pt-4 overflow-x-auto">
                 {chartRows.slice(0, 8).map((row, idx) => {
                   const h = Math.max(16, Math.round((row.total / maxChannelTotal) * 110));
+                  const channel = row.is_other ? copy.otherChannels : row.channel;
                   const isLast = idx === chartRows.length - 1;
                   return (
-                    <div key={row.channel} className="flex-1 min-w-[66px] flex flex-col items-center gap-1.5">
-                      <span className="mono text-[11px] text-secondary">{row.total} 项</span>
+                    <div key={row.is_other ? 'other-channels' : `channel:${row.channel}`} className="flex-1 min-w-[66px] flex flex-col items-center gap-1.5">
+                      <span className="mono text-[11px] text-secondary">{row.total} {t('unitItems')}</span>
                       <div
                         className="w-full max-w-[46px] rounded-[6px] transition-all"
                         style={{
@@ -211,10 +218,10 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                             ? 'var(--color-brand-primary)'
                             : 'var(--color-status-running-bg)',
                         }}
-                        title={`${row.channel}: 成功 ${row.success} / 失败 ${row.failure} / 跳过 ${row.skip}`}
+                        title={`${channel}: ${t('filterSuccess')} ${row.success} / ${t('kpiFailed')} ${row.failure} / ${t('filterSkipped')} ${row.skip}`}
                       />
-                      <span className="mono text-[11px] text-muted truncate max-w-[80px]" title={row.channel}>
-                        {row.channel}
+                      <span className="mono text-[11px] text-muted truncate max-w-[80px]" title={channel}>
+                        {channel}
                       </span>
                     </div>
                   );
@@ -247,13 +254,13 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                 </div>
                 <div className="flex flex-wrap gap-4 text-[12px]">
                   <span className="text-accent">
-                    ● 成功率 {stats?.summary?.success_rate ?? 0}%（{stats?.summary?.downloads_total ? Math.round(((stats.summary.downloads_total - stats.summary.failure_count - stats.summary.skip_count) * 100) / stats.summary.downloads_total) : 0}%）
+                    ● {t('kpiSuccessRateFail')} {stats?.summary?.success_rate ?? 0}%
                   </span>
                   <span className="text-[var(--color-status-danger-text)]">
-                    ● 失败 {stats?.summary?.failure_count ?? 0} 项
+                    ● {t('kpiFailed')} {stats?.summary?.failure_count ?? 0} {t('unitItems')}
                   </span>
                   <span className="text-secondary">
-                    ● 跳过 {stats?.summary?.skip_count ?? 0} 项
+                    ● {t('filterSkipped')} {stats?.summary?.skip_count ?? 0} {t('unitItems')}
                   </span>
                 </div>
               </div>
@@ -263,19 +270,19 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
           {/* Active & Queued Tasks */}
           <Card className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold text-primary">运行中与排队转存任务</h2>
+              <h2 className="text-[15px] font-semibold text-primary">{t('activeTasksTitle')}</h2>
               <button
                 type="button"
                 onClick={() => onNavigate('transfers')}
                 className="text-[12px] text-accent hover:underline inline-flex items-center gap-1 cursor-pointer"
               >
-                查看全部任务 <ArrowRight className="w-3 h-3" />
+                {t('viewAllTasks')} <ArrowRight className="w-3 h-3" />
               </button>
             </div>
 
             {activeTasks.length === 0 ? (
               <div className="py-8 text-center text-[13px] text-muted">
-                当前没有运行中或排队中的转存任务
+                {t('noActiveTasks')}
               </div>
             ) : (
               <div className="space-y-2.5">
@@ -300,7 +307,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                             {speed > 0 ? ` · ${formatSpeed(speed)}` : ''}
                           </span>
                           <Button size="sm" variant="secondary" onClick={() => onNavigate('transfers')}>
-                            详情
+                            {t('detail')}
                           </Button>
                         </div>
                       </div>
@@ -317,59 +324,59 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
         <div className="xl:col-span-4 space-y-4 min-w-0">
           {/* Channel & Storage Health */}
           <Card className="space-y-3">
-            <h2 className="text-[15px] font-semibold text-primary">通道与存储健康</h2>
+            <h2 className="text-[15px] font-semibold text-primary">{t('channelHealthTitle')}</h2>
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Send className="w-4 h-4 text-accent" />
                   <div>
-                    <div className="text-[13px] font-medium">Telegram 会话</div>
-                    <div className="text-[11px] text-muted">WebUI 与 Bot 接入</div>
+                    <div className="text-[13px] font-medium">{t('telegramSession')}</div>
+                    <div className="text-[11px] text-muted">{t('telegramSessionDesc')}</div>
                   </div>
                 </div>
-                <StatusBadge kind="completed" label="就绪" />
+                <StatusBadge kind="completed" label={t('statusReady')} />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Cloud className="w-4 h-4 text-[var(--color-status-archive-text)]" />
                   <div>
-                    <div className="text-[13px] font-medium">PikPak rclone</div>
+                    <div className="text-[13px] font-medium">{t('pikpakRclone')}</div>
                     <div className="mono text-[11px] text-muted">{activeRemote}</div>
                   </div>
                 </div>
                 <StatusBadge
                   kind={accountsQuery.data ? 'completed' : 'info'}
-                  label={accountsQuery.data ? '已配置' : '检查中'}
+                  label={accountsQuery.data ? t('statusConfigured') : t('statusChecking')}
                 />
               </div>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Database className="w-4 h-4 text-secondary" />
                   <div>
-                    <div className="text-[13px] font-medium">SQLite 持久化</div>
-                    <div className="text-[11px] text-muted">WAL 模式 · 后台线程维护</div>
+                    <div className="text-[13px] font-medium">{t('sqlitePersistence')}</div>
+                    <div className="text-[11px] text-muted">{t('sqlitePersistenceDesc')}</div>
                   </div>
                 </div>
-                <StatusBadge kind="completed" label="正常" />
+                <StatusBadge kind="completed" label={t('statusNormal')} />
               </div>
             </div>
 
             {/* Disk & Speed Health */}
             <div className="pt-2 border-t border-line-subtle space-y-1.5">
               <div className="flex items-center justify-between text-[12px]">
-                <span className="text-secondary">本地磁盘可用空间</span>
+                <span className="text-secondary">{t('diskFreeSpace')}</span>
                 <span className="mono text-primary" title={diskPath}>
                   {diskFreeBytes > 0 ? formatBytes(diskFreeBytes) : '—'}
                 </span>
               </div>
               {diskPath && (
                 <div className="text-[11px] text-muted mono truncate" title={diskPath}>
-                  探测路径：{diskPath}
+                  {t('diskProbePath')}: {diskPath}
                 </div>
               )}
               {activeSpeed > 0 && (
                 <div className="flex items-center justify-between text-[12px] pt-1">
-                  <span className="text-secondary">当前实时传输速率</span>
+                  <span className="text-secondary">{t('currentTransferSpeed')}</span>
                   <span className="mono text-accent">{formatSpeed(activeSpeed)}</span>
                 </div>
               )}
@@ -379,7 +386,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
           {/* Failed Items Quick Retry */}
           <Card className="space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="text-[15px] font-semibold text-primary">失败项快捷处理</h2>
+              <h2 className="text-[15px] font-semibold text-primary">{t('quickRetryFailedTitle')}</h2>
               {failedItems.length > 0 && (
                 <Button
                   size="sm"
@@ -388,7 +395,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                   onClick={() => void handleQuickRetryAll()}
                 >
                   <Activity className="w-3.5 h-3.5" />
-                  一键重试 ({failedItems.length})
+                  {t('quickRetryOne')} ({failedItems.length})
                 </Button>
               )}
             </div>
@@ -396,7 +403,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
             {failedItems.length === 0 ? (
               <div className="py-6 text-center text-[13px] text-muted flex flex-col items-center gap-1.5">
                 <AlertCircle className="w-5 h-5 opacity-60" />
-                当前无待处理失败项
+                {t('noFailedItemsNow')}
               </div>
             ) : (
               <div className="space-y-2">
@@ -407,17 +414,17 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                     style={{ backgroundColor: 'var(--color-status-danger-bg)' }}
                   >
                     <div className="text-[13px] font-medium text-primary truncate">
-                      {item.file_name || `Item #${item.item_id}`}
+                      {item.file_name || `${copy.item} #${item.item_id}`}
                     </div>
                     <div
                       className="text-[12px] line-clamp-2"
                       style={{ color: 'var(--color-status-danger-text)' }}
                     >
-                      {item.error_message || '转存失败，可重试'}
+                      {item.error_message || copy.retryableFailure}
                     </div>
                     <div className="flex items-center justify-between gap-2 pt-0.5">
                       <span className="mono text-[11px] text-secondary truncate">
-                        {item.source_link?.replace(/^https?:\/\//, '') || `Task #${item.task_id}`}
+                        {item.source_link?.replace(/^https?:\/\//, '') || `${copy.task} #${item.task_id}`}
                       </span>
                       <Button
                         size="sm"
@@ -425,7 +432,7 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                         disabled={retryMutation.isPending}
                         onClick={() => retryMutation.mutate([item.item_id])}
                       >
-                        重试
+                        {t('retry')}
                       </Button>
                     </div>
                   </div>

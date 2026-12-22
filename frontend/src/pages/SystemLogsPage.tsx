@@ -21,6 +21,7 @@ import {
   useToast,
 } from '../components/ui';
 import { formatTime, safeJsonPretty } from '../lib/format';
+import { useI18n, useMessage } from '../contexts/I18nContext';
 
 const PAGE_SIZE = 100;
 
@@ -39,6 +40,8 @@ interface LogsPageResponse {
 export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t } = useI18n();
+  const fmt = useMessage();
 
   const [level, setLevel] = useState<string>('');
   const [category, setCategory] = useState<string>('');
@@ -65,7 +68,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
   const retryArchiveMutation = useMutation({
     mutationFn: (logId: number) => api.post(`/api/system-logs/${logId}/retry-archive`, {}),
     onSuccess: () => {
-      notify('已触发归档重试', 'success');
+      notify(t('logsRetryToast'), 'success');
       void queryClient.invalidateQueries({ queryKey: ['system-logs'] });
     },
     onError: (e: Error) => notify(e.message, 'error'),
@@ -88,9 +91,9 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
       .join('\n');
     try {
       await navigator.clipboard.writeText(text);
-      notify('已复制当前页日志', 'success');
+      notify(t('logsCopiedToast'), 'success');
     } catch {
-      notify('复制失败，请检查浏览器剪贴板权限', 'warning');
+      notify(t('logsCopyFailedToast'), 'warning');
     }
   }
 
@@ -104,7 +107,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
       const resp = await fetch(`/api/system-logs/export?${qs.toString()}`, {
         credentials: 'same-origin',
       });
-      if (!resp.ok) throw new Error('导出日志失败');
+      if (!resp.ok) throw new Error(t('logsExportFailed'));
       const blob = await resp.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -127,7 +130,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
       });
       if (!resp.ok) {
         const data = await resp.json().catch(() => ({}));
-        throw new Error(data.error || '导出诊断包失败');
+        throw new Error(data.error || t('logsDiagExportFailed'));
       }
       const blob = await resp.blob();
       const url = URL.createObjectURL(blob);
@@ -138,7 +141,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
       URL.revokeObjectURL(url);
       setDiagModalOpen(false);
       setAckSecrets(false);
-      notify('诊断包已导出', 'success');
+      notify(t('logsDiagExported'), 'success');
     } catch (e) {
       notify((e as Error).message, 'error');
     }
@@ -149,23 +152,23 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold leading-7 text-primary">系统日志</h1>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navLogs')}</h1>
           <p className="text-[12px] text-secondary mt-0.5">
-            结构化运行日志、失败归档行内重试与一键导出诊断包
+            {t('logsSubtitle')}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="secondary" onClick={() => void handleCopyPage()}>
             <Copy className="w-3.5 h-3.5" />
-            复制本页
+            {t('logsCopyPage')}
           </Button>
           <Button variant="secondary" onClick={() => void handleDownloadLogs()}>
             <Download className="w-3.5 h-3.5" />
-            下载日志
+            {t('logsDownload')}
           </Button>
           <Button variant="primary" onClick={() => setDiagModalOpen(true)}>
             <FileArchive className="w-3.5 h-3.5" />
-            导出诊断包
+            {t('logsExportDiag')}
           </Button>
         </div>
       </div>
@@ -175,10 +178,10 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
-              ['', '全部'],
-              ['INFO', 'INFO'],
-              ['WARN', 'WARN'],
-              ['ERROR', 'ERROR'],
+              ['', t('filterAll')],
+              ['info', 'INFO'],
+              ['warning', 'WARN'],
+              ['error', 'ERROR'],
             ] as const
           ).map(([val, lbl]) => {
             const active = level === val;
@@ -186,13 +189,14 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
               <button
                 key={val || 'all'}
                 type="button"
+                aria-pressed={active}
                 onClick={() => {
                   setLevel(val);
                   setOffset(0);
                 }}
                 className={
                   active
-                    ? val === 'ERROR'
+                    ? val === 'error'
                       ? 'px-2.5 py-1 rounded-full text-[12px] font-medium bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)] border border-[var(--color-status-danger-text)]/40 cursor-pointer'
                       : 'px-2.5 py-1 rounded-full text-[12px] font-medium bg-brand text-white cursor-pointer'
                     : 'px-2.5 py-1 rounded-full text-[12px] bg-subtle text-secondary hover:text-primary cursor-pointer'
@@ -209,10 +213,10 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
               setCategory(e.target.value);
               setOffset(0);
             }}
-            aria-label="日志类别"
+            aria-label={t('logsCategoryLabel')}
             className="h-[28px] px-2 rounded-[6px] bg-surface border border-line text-[12px] text-primary"
           >
-            <option value="">全部类别</option>
+            <option value="">{t('logsAllCategories')}</option>
             {categories.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -223,31 +227,38 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
 
         <div className="flex flex-wrap items-center gap-4 text-[12px] text-secondary">
           <label className="inline-flex items-center gap-2 cursor-pointer">
-            <span>仅今天</span>
+            <span>{t('logsTodayOnly')}</span>
             <Toggle
               checked={onlyToday}
               onChange={(next) => {
                 setOnlyToday(next);
                 setOffset(0);
               }}
-              label="仅今天"
+              label={t('logsTodayOnly')}
             />
           </label>
           <label className="inline-flex items-center gap-2 cursor-pointer">
-            <span>SSE 实时跟随</span>
-            <Toggle checked={autoFollow} onChange={setAutoFollow} />
+            <span>{t('logsSseFollow')}</span>
+            <Toggle checked={autoFollow} onChange={setAutoFollow} label={t('logsSseFollow')} />
           </label>
           <Button size="sm" variant="ghost" onClick={() => void logsQuery.refetch()}>
             <RefreshCw className="w-3 h-3 h-3.5 w-3.5" />
-            刷新
+            {t('refresh')}
           </Button>
         </div>
       </Card>
 
       {/* Log Table */}
       <Card padded={false} className="overflow-hidden">
-        {logs.length === 0 ? (
-          <EmptyState title="暂无匹配的系统日志" />
+        {logsQuery.isLoading ? (
+          <div role="status" className="py-12 text-center text-[13px] text-muted">{t('logsLoading')}</div>
+        ) : logsQuery.isError ? (
+          <div role="alert" className="flex flex-col items-center gap-3 py-10 px-4 text-center text-[13px] text-[var(--color-status-danger-text)]">
+            <span>{t('logsLoadError')}{(logsQuery.error as Error).message}</span>
+            <Button size="sm" variant="secondary" onClick={() => void logsQuery.refetch()}>{t('retry')}</Button>
+          </div>
+        ) : logs.length === 0 ? (
+          <EmptyState title={t('logsEmpty')} />
         ) : (
           <>
             {/* Desktop table */}
@@ -255,11 +266,11 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-subtle text-[12px] text-muted">
-                    <th className="py-2.5 px-3.5 font-normal w-[88px]">时间</th>
-                    <th className="py-2.5 px-2.5 font-normal w-[76px]">级别</th>
-                    <th className="py-2.5 px-2.5 font-normal w-[190px]">分类 · 阶段</th>
-                    <th className="py-2.5 px-3 font-normal">消息与上下文</th>
-                    <th className="py-2.5 px-3.5 font-normal text-right w-[96px]">操作</th>
+                    <th className="py-2.5 px-3.5 font-normal w-[88px]">{t('logsColTime')}</th>
+                    <th className="py-2.5 px-2.5 font-normal w-[76px]">{t('logsColLevel')}</th>
+                    <th className="py-2.5 px-2.5 font-normal w-[190px]">{t('logsColCategoryStage')}</th>
+                    <th className="py-2.5 px-3 font-normal">{t('logsColMessage')}</th>
+                    <th className="py-2.5 px-3.5 font-normal text-right w-[96px]">{t('colActions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -296,7 +307,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
                               onClick={() => retryArchiveMutation.mutate(log.id)}
                             >
                               <RotateCcw className="w-3 h-3" />
-                              重试归档
+                              {t('logsRetryArchive')}
                             </Button>
                           )}
                         </td>
@@ -335,10 +346,10 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
         )}
         <div className="px-4 py-2 border-t border-line text-[12px] text-muted flex flex-wrap items-center justify-between gap-2">
           <span>
-            {total === 0 ? '共 0 条记录' : `第 ${rangeStart}–${rangeEnd} 条，共 ${total} 条`}
+            {total === 0 ? t('logsRangeZero') : fmt('logsRange', { start: rangeStart, end: rangeEnd, total })}
           </span>
           <div className="flex flex-wrap items-center gap-3">
-            <span className="hidden sm:inline">点击任意行查看结构化 JSON 上下文</span>
+            <span className="hidden sm:inline">{t('logsRowHint')}</span>
             <div className="flex items-center gap-1.5">
               <Button
                 size="sm"
@@ -346,7 +357,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
                 disabled={offset <= 0}
                 onClick={() => setOffset((current) => Math.max(0, current - PAGE_SIZE))}
               >
-                上一页
+                {t('prevPage')}
               </Button>
               <Button
                 size="sm"
@@ -354,7 +365,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
                 disabled={offset + PAGE_SIZE >= total}
                 onClick={() => setOffset((current) => current + PAGE_SIZE)}
               >
-                下一页
+                {t('nextPage')}
               </Button>
             </div>
           </div>
@@ -364,7 +375,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
       {/* Log Detail Drawer */}
       <Drawer
         open={selectedLog !== null}
-        title={selectedLog ? `日志详情 #${selectedLog.id}` : '日志详情'}
+        title={selectedLog ? fmt('logsDetailTitle', { id: selectedLog.id }) : t('logsDetailDefault')}
         subtitle={selectedLog ? `${selectedLog.category} / ${selectedLog.stage}` : undefined}
         onClose={() => setSelectedLog(null)}
         footer={
@@ -378,11 +389,11 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
                     setSelectedLog(null);
                   }}
                 >
-                  重试归档
+                  {t('logsRetryArchive')}
                 </Button>
               )}
               <Button variant="secondary" onClick={() => setSelectedLog(null)}>
-                关闭
+                {t('close')}
               </Button>
             </div>
           ) : undefined
@@ -391,15 +402,15 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
         {selectedLog && (
           <>
             <div className="space-y-2 text-[13px]">
-              <div className="text-secondary">时间：{formatTime(selectedLog.created_at)}</div>
-              <div className="text-secondary">级别：{selectedLog.level}</div>
+              <div className="text-secondary">{fmt('logsDetailTime', { time: formatTime(selectedLog.created_at) })}</div>
+              <div className="text-secondary">{fmt('logsDetailLevel', { level: selectedLog.level })}</div>
               {selectedLog.trace_id && <div className="mono text-[12px]">Trace: {selectedLog.trace_id}</div>}
               <div className="rounded-[8px] bg-subtle p-3 text-primary whitespace-pre-wrap break-words">
                 {selectedLog.message}
               </div>
             </div>
             <div>
-              <div className="text-[12px] text-secondary mb-1.5">结构化上下文 (details)</div>
+              <div className="text-[12px] text-secondary mb-1.5">{t('logsDetailContext')}</div>
               <pre className="mono text-[12px] bg-code text-slate-100 rounded-[8px] p-3 overflow-x-auto whitespace-pre-wrap break-all">
                 {safeJsonPretty(selectedLog.details) || '{}'}
               </pre>
@@ -411,25 +422,25 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
       {/* Diagnostics Export Modal */}
       <Modal
         open={diagModalOpen}
-        title="导出诊断包"
+        title={t('logsExportDiag')}
         onClose={() => setDiagModalOpen(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setDiagModalOpen(false)}>
-              取消
+              {t('cancel')}
             </Button>
             <Button
               variant="primary"
               disabled={!ackSecrets}
               onClick={() => void handleExportDiagnostics()}
             >
-              生成并下载 ZIP
+              {t('logsGenerateZip')}
             </Button>
           </>
         }
       >
         <p className="text-[13px] text-secondary leading-relaxed">
-          诊断包包含近期系统日志、数据库摘要与脱敏/运行环境状态，用于离线排查问题。请确认仅通过私密通道传输与保存。
+          {t('logsDiagDesc')}
         </p>
         <label className="flex items-start gap-2 text-[13px] cursor-pointer pt-1">
           <input
@@ -438,7 +449,7 @@ export function SystemLogsPage({ sseLive }: { sseLive: boolean }) {
             onChange={(e) => setAckSecrets(e.target.checked)}
             className="mt-1"
           />
-          <span>我已确认诊断包仅用于私密传输与排查问题（acknowledge_secrets）</span>
+          <span>{t('logsAckSecrets')}</span>
         </label>
       </Modal>
     </div>

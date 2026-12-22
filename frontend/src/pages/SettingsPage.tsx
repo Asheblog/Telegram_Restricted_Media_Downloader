@@ -31,6 +31,7 @@ import {
   isSecretConfigured,
   setSettingPath,
 } from '../lib/settingsPatch';
+import { useI18n, useMessage } from '../contexts/I18nContext';
 
 type SettingsGroup = 'general' | 'concurrency' | 'pikpak' | 'filter' | 'security';
 
@@ -43,6 +44,8 @@ function getNested(obj: Record<string, unknown>, path: string, fallback: unknown
 export function SettingsPage() {
   const queryClient = useQueryClient();
   const { notify } = useToast();
+  const { t } = useI18n();
+  const fmt = useMessage();
   const importRef = useRef<HTMLInputElement | null>(null);
 
   const [group, setGroup] = useState<SettingsGroup>('general');
@@ -79,7 +82,7 @@ export function SettingsPage() {
   const saveMutation = useMutation({
     mutationFn: (delta: Record<string, unknown>) => api.patch<SettingsPayload>('/api/settings', delta),
     onSuccess: () => {
-      notify('系统设置已保存', 'success');
+      notify(t('settingsSaved'), 'success');
       setDirtyKeys(new Set());
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
       void queryClient.invalidateQueries({ queryKey: ['pikpak-accounts'] });
@@ -91,7 +94,7 @@ export function SettingsPage() {
     mutationFn: (body: { username: string; password: string }) =>
       api.post('/api/setup/rclone/account', body),
     onSuccess: () => {
-      notify('PikPak 账号已添加', 'success');
+      notify(t('settingsAccountAdded'), 'success');
       setNewUser('');
       setNewPass('');
       void queryClient.invalidateQueries({ queryKey: ['pikpak-accounts'] });
@@ -107,7 +110,7 @@ export function SettingsPage() {
         notify(probe.message, 'error');
         return;
       }
-      notify('Remote 已验证并启用', 'success');
+      notify(t('settingsRemoteVerified'), 'success');
       void queryClient.invalidateQueries({ queryKey: ['pikpak-accounts'] });
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -117,7 +120,7 @@ export function SettingsPage() {
   const switchAccountMutation = useMutation({
     mutationFn: (remote: string) => api.post('/api/setup/rclone/switch', { remote }),
     onSuccess: () => {
-      notify('已切换激活 PikPak 账号', 'success');
+      notify(t('settingsAccountSwitched'), 'success');
       void queryClient.invalidateQueries({ queryKey: ['pikpak-accounts'] });
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -127,7 +130,7 @@ export function SettingsPage() {
   const removeAccountMutation = useMutation({
     mutationFn: (remote: string) => api.post('/api/setup/rclone/account/remove', { remote }),
     onSuccess: () => {
-      notify('PikPak 账号已删除', 'success');
+      notify(t('settingsAccountRemoved'), 'success');
       void queryClient.invalidateQueries({ queryKey: ['pikpak-accounts'] });
       void queryClient.invalidateQueries({ queryKey: ['settings'] });
     },
@@ -138,7 +141,9 @@ export function SettingsPage() {
     mutationFn: (tableType: string) => api.post<{ exported?: boolean; directory?: string }>('/api/tables/export', { table_type: tableType }),
     onSuccess: (res, tt) =>
       notify(
-        res.exported ? `统计表 ${tt} 已导出到 ${res.directory || 'form 目录'}` : `暂无数据可导出（${tt}）`,
+        res.exported
+          ? fmt('settingsTableExported', { type: tt, directory: res.directory || t('settingsFormDir') })
+          : fmt('settingsTableNoData', { type: tt }),
         res.exported ? 'success' : 'info',
       ),
     onError: (e: Error) => notify(e.message, 'error'),
@@ -152,7 +157,7 @@ export function SettingsPage() {
   function handleSave() {
     const patch = buildSettingsPatch(draft, dirtyKeys, serverSettings);
     if (Object.keys(patch).length === 0) {
-      notify('没有需要保存的修改', 'info');
+      notify(t('settingsNoChanges'), 'info');
       return;
     }
     saveMutation.mutate(patch);
@@ -166,7 +171,7 @@ export function SettingsPage() {
   async function handleExportForwardWatches() {
     try {
       const resp = await fetch('/api/watches/forward/export', { credentials: 'same-origin' });
-      if (!resp.ok) throw new Error('导出监听备份失败');
+      if (!resp.ok) throw new Error(t('settingsBackupExportFailed'));
       const blob = await resp.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -184,18 +189,18 @@ export function SettingsPage() {
       const parsed = JSON.parse(await file.text());
       await api.post('/api/watches/forward/import', parsed);
       void queryClient.invalidateQueries({ queryKey: ['watches'] });
-      notify('监听转发备份已导入', 'success');
+      notify(t('settingsBackupImported'), 'success');
     } catch (e) {
       notify((e as Error).message, 'error');
     }
   }
 
   const groups: { key: SettingsGroup; label: string }[] = [
-    { key: 'general', label: '常规与路径' },
-    { key: 'concurrency', label: '并发与深链取片' },
-    { key: 'pikpak', label: 'PikPak 多账号与归档' },
-    { key: 'filter', label: '消息过滤规则' },
-    { key: 'security', label: '安全凭证与导出' },
+    { key: 'general', label: t('groupGeneral') },
+    { key: 'concurrency', label: t('groupConcurrency') },
+    { key: 'pikpak', label: t('groupPikpak') },
+    { key: 'filter', label: t('groupFilter') },
+    { key: 'security', label: t('groupSecurity') },
   ];
 
   const accounts: PikPakAccountModel[] = accountsQuery.data?.accounts ?? [];
@@ -207,19 +212,45 @@ export function SettingsPage() {
   const apiHashConfigured = isSecretConfigured(serverSettings, 'user.api_hash');
   const botTokenConfigured = isSecretConfigured(serverSettings, 'user.bot_token');
 
+  if (settingsQuery.isError && !settingsQuery.data) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navSettings')}</h1>
+          <p className="text-[12px] text-secondary mt-0.5">{t('settingsSubtitle')}</p>
+        </div>
+        <Card className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-[var(--color-status-danger-text)]">
+          <span role="alert">{t('settingsLoadError')}{(settingsQuery.error as Error).message}</span>
+          <Button size="sm" variant="secondary" onClick={() => void settingsQuery.refetch()}>{t('retry')}</Button>
+        </Card>
+      </div>
+    );
+  }
+  if (settingsQuery.isLoading) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navSettings')}</h1>
+          <p className="text-[12px] text-secondary mt-0.5">{t('settingsSubtitle')}</p>
+        </div>
+        <Card><p role="status" className="py-8 text-center text-[13px] text-muted">{t('settingsLoading')}</p></Card>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[20px] font-bold leading-7 text-primary">系统设置</h1>
+          <h1 className="text-[20px] font-bold leading-7 text-primary">{t('navSettings')}</h1>
           <p className="text-[12px] text-secondary mt-0.5">
-            分组管理路径、并发、PikPak 多账号与过滤策略
+            {t('settingsSubtitle')}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="secondary" onClick={handleReset} disabled={dirtyKeys.size === 0}>
-            重置修改
+            {t('resetChanges')}
           </Button>
           <Button
             variant="primary"
@@ -227,7 +258,7 @@ export function SettingsPage() {
             onClick={handleSave}
           >
             <Save className="w-3.5 h-3.5" />
-            {saveMutation.isPending ? '保存中…' : '保存设置'}
+            {saveMutation.isPending ? t('saving') : t('saveSettings')}
           </Button>
         </div>
       </div>
@@ -255,10 +286,8 @@ export function SettingsPage() {
             })}
           </div>
           <div className="hidden lg:block mt-3 rounded-[8px] bg-subtle p-3 space-y-1">
-            <div className="text-[12px] font-medium text-primary">敏感配置保护</div>
-            <div className="text-[12px] text-muted leading-relaxed">
-              API Hash / Bot Token 脱敏展示，修改后实时校验生效。
-            </div>
+            <div className="text-[12px] font-medium text-primary">{t('settingsSensitiveTitle')}</div>
+            <div className="text-[12px] text-muted leading-relaxed">{t('settingsSensitiveDesc')}</div>
           </div>
         </Card>
 
@@ -266,39 +295,44 @@ export function SettingsPage() {
         <div className="lg:col-span-9 space-y-4 min-w-0">
           {group === 'general' && (
             <Card className="space-y-4">
-              <h2 className="text-[15px] font-semibold">路径与行为</h2>
+              <h2 className="text-[15px] font-semibold">{t('settingsPathsTitle')}</h2>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {[
-                  ['user.save_directory', '保存目录', '下载媒体保存路径'],
-                  ['user.temp_directory', '缓存临时目录', '下载缓存与 SQLite 目录'],
-                  ['user.session_directory', '会话目录', 'Telegram Session 存放目录'],
-                ].map(([k, label, hint]) => (
+                  ['user.save_directory', 'settingSaveDirLabel', 'settingSaveDirHint'],
+                  ['user.temp_directory', 'settingTempDirLabel', 'settingTempDirHint'],
+                  ['user.session_directory', 'settingSessionDirLabel', 'settingSessionDirHint'],
+                ].map(([k, labelKey, hintKey]) => (
                   <div key={k} className="space-y-1.5">
-                    <label className="text-[12px] text-secondary">{label}</label>
+                    <label htmlFor={`setting-${k}`} className="text-[12px] text-secondary">{t(labelKey)}</label>
                     <Input
+                      id={`setting-${k}`}
                       className="mono"
                       value={String(getNested(draft, k, ''))}
                       onChange={(e) => updateField(k, e.target.value)}
                     />
-                    <div className="text-[11px] text-muted">{hint}</div>
+                    <div className="text-[11px] text-muted">{t(hintKey)}</div>
                   </div>
                 ))}
               </div>
 
               <div className="space-y-3 pt-2 border-t border-line-subtle">
                 {[
-                  ['global.upload.delete', '上传完成后删除本地文件', '释放缓存空间，仅保留失败项以便重试'],
-                  ['global.upload.download_upload', '受限转发时下载后上传', '目标频道禁止直接转发时自动回退下载再上传'],
-                  ['user.is_shutdown', '退出后关机', '全量任务结束后自动关闭宿主机（可选）'],
-                ].map(([path, title, desc]) => {
+                  ['global.upload.delete', 'settingUploadDeleteLabel', 'settingUploadDeleteHint'],
+                  ['global.upload.download_upload', 'settingDownloadUploadLabel', 'settingDownloadUploadHint'],
+                  ['user.is_shutdown', 'settingShutdownLabel', 'settingShutdownHint'],
+                ].map(([path, titleKey, descKey]) => {
                   const checked = Boolean(getNested(draft, path, false));
                   return (
                     <div key={path} className="flex items-center justify-between gap-4">
-                      <div>
-                        <div className="text-[13px] font-medium">{title}</div>
-                        <div className="text-[12px] text-muted">{desc}</div>
+                      <div id={`setting-label-${path}`}>
+                        <div className="text-[13px] font-medium">{t(titleKey)}</div>
+                        <div className="text-[12px] text-muted">{t(descKey)}</div>
                       </div>
-                      <Toggle checked={checked} onChange={(v) => updateField(path, v)} />
+                      <Toggle
+                        checked={checked}
+                        onChange={(v) => updateField(path, v)}
+                        label={t(titleKey)}
+                      />
                     </div>
                   );
                 })}
@@ -309,21 +343,22 @@ export function SettingsPage() {
           {group === 'concurrency' && (
             <>
               <Card className="space-y-4">
-                <h2 className="text-[15px] font-semibold">并发与超时参数</h2>
+                <h2 className="text-[15px] font-semibold">{t('settingsConcurrencyTitle')}</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {[
-                    ['user.max_tasks.download', '并发下载上限'],
-                    ['user.max_tasks.upload', '并发上传上限'],
-                    ['user.max_retries.download', '下载最大重试'],
-                    ['user.max_retries.upload', '上传最大重试'],
-                    ['global.transfer.item_stale_timeout_minutes', '条目无进展超时（分钟）'],
-                    ['global.live_watch.comment_delay_minutes', '评论区默认延迟（分钟）'],
-                    ['global.upload.pending_limit', '待上传队列上限'],
-                    ['global.target_profiles.pikpak.max_file_size', 'PikPak 单文件上限（字节）'],
+                    ['user.max_tasks.download', 'settingMaxDownloadTasks'],
+                    ['user.max_tasks.upload', 'settingMaxUploadTasks'],
+                    ['user.max_retries.download', 'settingMaxDownloadRetries'],
+                    ['user.max_retries.upload', 'settingMaxUploadRetries'],
+                    ['global.transfer.item_stale_timeout_minutes', 'settingStaleTimeout'],
+                    ['global.live_watch.comment_delay_minutes', 'settingCommentDelay'],
+                    ['global.upload.pending_limit', 'settingPendingLimit'],
+                    ['global.target_profiles.pikpak.max_file_size', 'settingPikpakMaxFileSize'],
                   ].map(([path, label]) => (
                     <div key={path} className="space-y-1.5">
-                      <label className="text-[12px] text-secondary">{label}</label>
+                      <label htmlFor={`setting-${path}`} className="text-[12px] text-secondary">{t(label)}</label>
                       <Input
+                        id={`setting-${path}`}
                         type="number"
                         className="mono"
                         value={String(getNested(draft, path, 0))}
@@ -335,17 +370,18 @@ export function SettingsPage() {
               </Card>
 
               <Card className="space-y-4">
-                <h2 className="text-[15px] font-semibold">深链取片（Deep Link Resolve）</h2>
+                <h2 className="text-[15px] font-semibold">{t('settingsDeepLinkTitle')}</h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[
-                    ['global.deep_link.timeout_seconds', '取片超时（秒）'],
-                    ['global.deep_link.min_interval_seconds', '两次 StartBot 最小间隔（秒）'],
-                    ['global.deep_link.settle_seconds', '首条媒体后静默收齐（秒）'],
-                    ['global.deep_link.max_pages', '最大翻页次数'],
+                    ['global.deep_link.timeout_seconds', 'settingDeepLinkTimeout'],
+                    ['global.deep_link.min_interval_seconds', 'settingDeepLinkInterval'],
+                    ['global.deep_link.settle_seconds', 'settingDeepLinkSettle'],
+                    ['global.deep_link.max_pages', 'settingDeepLinkMaxPages'],
                   ].map(([path, label]) => (
                     <div key={path} className="space-y-1.5">
-                      <label className="text-[12px] text-secondary">{label}</label>
+                      <label htmlFor={`setting-${path}`} className="text-[12px] text-secondary">{t(label)}</label>
                       <Input
+                        id={`setting-${path}`}
                         type="number"
                         className="mono"
                         value={String(getNested(draft, path, 0))}
@@ -355,8 +391,9 @@ export function SettingsPage() {
                   ))}
                 </div>
                 <div className="space-y-1.5">
-                  <label className="text-[12px] text-secondary">资源 Bot 白名单（逗号分隔）</label>
+                  <label htmlFor="setting-bot-whitelist" className="text-[12px] text-secondary">{t('settingsBotWhitelistLabel')}</label>
                   <Input
+                    id="setting-bot-whitelist"
                     className="mono"
                     value={((getNested(draft, 'global.deep_link.bot_whitelist', []) as string[]) || []).join(', ')}
                     onChange={(e) =>
@@ -381,12 +418,13 @@ export function SettingsPage() {
               <Card className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-[15px] font-semibold">
-                    PikPak 绑定账号{accountLimit !== undefined && ('（' + accounts.length + ' / ' + accountLimit + '）')}
+                    {t('settingsPikpakAccountsTitle')}
+                    {accountLimit !== undefined && fmt('settingsAccountCount', { current: accounts.length, limit: accountLimit })}
                   </h2>
                 </div>
                 {rcloneError && <p role="alert" className="text-[13px] text-[var(--color-status-danger-text)]">{rcloneError}</p>}
-                {accountsQuery.isPending ? <p role="status" className="text-[13px] text-muted">正在读取账号…</p> : accounts.length === 0 ? (
-                  <div className="text-[13px] text-muted py-2">尚未绑定 PikPak rclone remote</div>
+                {accountsQuery.isPending ? <p role="status" className="text-[13px] text-muted">{t('settingsAccountsLoading')}</p> : accounts.length === 0 ? (
+                  <div className="text-[13px] text-muted py-2">{t('settingsNoAccounts')}</div>
                 ) : (
                   <div className="space-y-2">
                     {accounts.map((acc) => {
@@ -401,8 +439,8 @@ export function SettingsPage() {
                           <div className="flex flex-wrap items-center gap-2.5">
                             <span className="mono text-[13px] font-medium">{acc.remote}</span>
                             {acc.username && <span className="text-[12px] text-secondary">{acc.username}</span>}
-                            {isActive && <StatusBadge kind="completed" label="当前激活" />}
-                            {acc.missing && <StatusBadge kind="failed" label="配置缺失" />}
+                            {isActive && <StatusBadge kind="completed" label={t('settingsActiveBadge')} />}
+                            {acc.missing && <StatusBadge kind="failed" label={t('settingsMissingBadge')} />}
                           </div>
                           <div className="flex items-center gap-1.5">
                             <Button
@@ -411,7 +449,7 @@ export function SettingsPage() {
                               disabled={testAccountMutation.isPending}
                               onClick={() => testAccountMutation.mutate(acc.remote)}
                             >
-                              验证并启用
+                              {t('settingsVerifyEnable')}
                             </Button>
                             {!isActive && (
                               <>
@@ -421,7 +459,7 @@ export function SettingsPage() {
                                   disabled={switchAccountMutation.isPending}
                                   onClick={() => switchAccountMutation.mutate(acc.remote)}
                                 >
-                                  切换激活
+                                  {t('settingsSwitchActive')}
                                 </Button>
                                 <Button
                                   size="sm"
@@ -429,7 +467,7 @@ export function SettingsPage() {
                                   disabled={removeAccountMutation.isPending}
                                   onClick={() => removeAccountMutation.mutate(acc.remote)}
                                 >
-                                  删除
+                                  {t('delete')}
                                 </Button>
                               </>
                             )}
@@ -441,18 +479,20 @@ export function SettingsPage() {
                 )}
 
                 <div className="pt-3 border-t border-line-subtle space-y-2.5">
-                  <div className="text-[12px] font-medium text-secondary">添加新 PikPak 账号</div>
+                  <div className="text-[12px] font-medium text-secondary">{t('settingsAddAccountTitle')}</div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <Input
+                      aria-label={t('settingsAccountPlaceholder')}
                       value={newUser}
                       onChange={(e) => setNewUser(e.target.value)}
-                      placeholder="邮箱或手机号"
+                      placeholder={t('settingsAccountPlaceholder')}
                     />
                     <Input
+                      aria-label={t('settingsPasswordPlaceholder')}
                       type="password"
                       value={newPass}
                       onChange={(e) => setNewPass(e.target.value)}
-                      placeholder="PikPak 密码"
+                      placeholder={t('settingsPasswordPlaceholder')}
                     />
                   </div>
                   <div className="flex justify-end">
@@ -462,7 +502,7 @@ export function SettingsPage() {
                       disabled={addAccountMutation.isPending || accountLimit === undefined || accounts.length >= accountLimit}
                       onClick={() => {
                         if (!newUser.trim() || !newPass) {
-                          notify('请填写账号与密码', 'warning');
+                          notify(t('settingsAccountRequired'), 'warning');
                           return;
                         }
                         addAccountMutation.mutate({
@@ -472,7 +512,7 @@ export function SettingsPage() {
                       }}
                     >
                       <Plus className="w-3.5 h-3.5" />
-                      添加账号
+                      {t('settingsAddAccount')}
                     </Button>
                   </div>
                 </div>
@@ -480,27 +520,29 @@ export function SettingsPage() {
 
               {/* Archive Policy */}
               <Card className="space-y-4">
-                <h2 className="text-[15px] font-semibold">PikPak 归档策略</h2>
+                <h2 className="text-[15px] font-semibold">{t('settingsArchiveTitle')}</h2>
                 <div className="flex items-center justify-between gap-4">
                   <div>
-                    <div className="text-[13px] font-medium">PikPak 按来源频道归档</div>
-                    <div className="text-[12px] text-muted">上传完成后通过 rclone 归类到来源频道 / 作者目录</div>
+                    <div className="text-[13px] font-medium">{t('settingsArchiveEnable')}</div>
+                    <div className="text-[12px] text-muted">{t('settingsArchiveEnableDesc')}</div>
                   </div>
                   <Toggle
                     checked={Boolean(getNested(draft, 'global.target_profiles.pikpak.archive.enable', false))}
                     onChange={(v) => updateField('global.target_profiles.pikpak.archive.enable', v)}
+                    label={t('settingsArchiveEnable')}
                   />
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[
-                    ['global.target_profiles.pikpak.archive.remote', '归档 Remote'],
-                    ['global.target_profiles.pikpak.archive.root_directory', '归档根目录'],
-                    ['global.target_profiles.pikpak.archive.poll_interval_seconds', '入库轮询间隔（秒）'],
-                    ['global.target_profiles.pikpak.archive.poll_seconds', '最长轮询等待（秒）'],
+                    ['global.target_profiles.pikpak.archive.remote', 'settingArchiveRemote'],
+                    ['global.target_profiles.pikpak.archive.root_directory', 'settingArchiveRoot'],
+                    ['global.target_profiles.pikpak.archive.poll_interval_seconds', 'settingArchivePollInterval'],
+                    ['global.target_profiles.pikpak.archive.poll_seconds', 'settingArchivePollWait'],
                   ].map(([path, label]) => (
                     <div key={path} className="space-y-1.5">
-                      <label className="text-[12px] text-secondary">{label}</label>
+                      <label htmlFor={`setting-${path}`} className="text-[12px] text-secondary">{t(label)}</label>
                       <Input
+                        id={`setting-${path}`}
                         className="mono"
                         value={String(getNested(draft, path, ''))}
                         onChange={(e) =>
@@ -519,16 +561,17 @@ export function SettingsPage() {
 
           {group === 'filter' && (
             <Card className="space-y-4">
-              <h2 className="text-[15px] font-semibold">消息过滤规则</h2>
+              <h2 className="text-[15px] font-semibold">{t('settingsFilterTitle')}</h2>
               <div className="flex items-center justify-between">
-                <span className="text-[13px] font-medium">启用消息过滤</span>
+                <span className="text-[13px] font-medium">{t('settingsFilterEnabled')}</span>
                 <Toggle
                   checked={Boolean(getNested(draft, 'global.message_filter.enabled', false))}
                   onChange={(v) => updateField('global.message_filter.enabled', v)}
+                  label={t('settingsFilterEnabled')}
                 />
               </div>
               <div>
-                <div className="text-[12px] text-secondary mb-2">媒体类型白名单（唯一真源）</div>
+                <div className="text-[12px] text-secondary mb-2">{t('settingsMediaWhitelist')}</div>
                 <div className="flex flex-wrap gap-2">
                   {MEDIA_TYPES.map((mt) => {
                     const on = Boolean(filterMediaTypes[mt] ?? false);
@@ -536,6 +579,7 @@ export function SettingsPage() {
                       <button
                         key={mt}
                         type="button"
+                        aria-pressed={on}
                         onClick={() => updateField(`global.message_filter.media_types.${mt}`, !on)}
                         className={
                           on
@@ -551,24 +595,27 @@ export function SettingsPage() {
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-line-subtle">
-                <span className="text-[13px] font-medium">启用日期范围过滤</span>
+                <span className="text-[13px] font-medium">{t('settingsDateRangeEnabled')}</span>
                 <Toggle
                   checked={Boolean(getNested(draft, 'global.message_filter.date_range.enabled', false))}
                   onChange={(v) => updateField('global.message_filter.date_range.enabled', v)}
+                  label={t('settingsDateRangeEnabled')}
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <label className="text-[12px] text-secondary">起始日期</label>
+                  <label htmlFor="setting-filter-start-date" className="text-[12px] text-secondary">{t('settingsStartDate')}</label>
                   <Input
+                    id="setting-filter-start-date"
                     value={String(getNested(draft, 'global.message_filter.date_range.start_date', ''))}
                     onChange={(e) => updateField('global.message_filter.date_range.start_date', e.target.value)}
                     placeholder="YYYY-MM-DD"
                   />
                 </div>
                 <div className="space-y-1">
-                  <label className="text-[12px] text-secondary">结束日期</label>
+                  <label htmlFor="setting-filter-end-date" className="text-[12px] text-secondary">{t('settingsEndDate')}</label>
                   <Input
+                    id="setting-filter-end-date"
                     value={String(getNested(draft, 'global.message_filter.date_range.end_date', ''))}
                     onChange={(e) => updateField('global.message_filter.date_range.end_date', e.target.value)}
                     placeholder="YYYY-MM-DD"
@@ -577,15 +624,17 @@ export function SettingsPage() {
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-line-subtle">
-                <span className="text-[13px] font-medium">启用关键词黑名单过滤</span>
+                <span className="text-[13px] font-medium">{t('settingsKeywordEnabled')}</span>
                 <Toggle
                   checked={Boolean(getNested(draft, 'global.message_filter.keywords.enabled', false))}
                   onChange={(v) => updateField('global.message_filter.keywords.enabled', v)}
+                  label={t('settingsKeywordEnabled')}
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="text-[12px] text-secondary">关键词黑名单（逗号或换行分隔）</label>
+                <label htmlFor="setting-filter-keywords" className="text-[12px] text-secondary">{t('settingsKeywordLabel')}</label>
                 <Textarea
+                  id="setting-filter-keywords"
                   rows={3}
                   value={keywords.join(', ')}
                   onChange={(e) =>
@@ -597,7 +646,7 @@ export function SettingsPage() {
                         .filter(Boolean),
                     )
                   }
-                  placeholder="广告, 推广, 抽奖"
+                  placeholder={t('settingsKeywordPlaceholder')}
                 />
               </div>
             </Card>
@@ -607,16 +656,17 @@ export function SettingsPage() {
             <>
               <Card className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-[15px] font-semibold">Telegram 凭证与 Bot Token</h2>
+                  <h2 className="text-[15px] font-semibold">{t('settingsCredentialsTitle')}</h2>
                 </div>
                 <details className="text-[13px] text-secondary">
-                  <summary className="cursor-pointer font-medium">如何重新登录 Telegram</summary>
-                  <p className="mt-2">停止服务，备份后移走 sessions 目录中的会话文件，再重启服务并在初始化向导中登录。</p>
+                  <summary className="cursor-pointer font-medium">{t('settingsReloginSummary')}</summary>
+                  <p className="mt-2">{t('settingsReloginDesc')}</p>
                 </details>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
-                    <label className="text-[12px] text-secondary">API ID</label>
+                    <label htmlFor="setting-api-id" className="text-[12px] text-secondary">API ID</label>
                     <Input
+                      id="setting-api-id"
                       className="mono"
                       value={String(getNested(draft, 'user.api_id', ''))}
                       onChange={(e) => updateField('user.api_id', e.target.value)}
@@ -624,30 +674,32 @@ export function SettingsPage() {
                     />
                   </div>
                   <div className="space-y-1.5">
-                    <label className="text-[12px] text-secondary">API Hash</label>
+                    <label htmlFor="setting-api-hash" className="text-[12px] text-secondary">API Hash</label>
                     <Input
+                      id="setting-api-hash"
                       type="password"
                       className="mono"
                       value={String(getNested(draft, 'user.api_hash', ''))}
                       onChange={(e) => updateField('user.api_hash', e.target.value)}
-                      placeholder={apiHashConfigured ? '已配置（留空保持不变）' : '输入 32 位 API Hash'}
+                      placeholder={apiHashConfigured ? t('settingsSecretConfigured') : t('settingsApiHashPlaceholder')}
                     />
                   </div>
                   <div className="space-y-1.5 sm:col-span-2">
-                    <label className="text-[12px] text-secondary">Bot Token（可选）</label>
+                    <label htmlFor="setting-bot-token" className="text-[12px] text-secondary">{t('settingsBotTokenLabel')}</label>
                     <Input
+                      id="setting-bot-token"
                       type="password"
                       className="mono"
                       value={String(getNested(draft, 'user.bot_token', ''))}
                       onChange={(e) => updateField('user.bot_token', e.target.value)}
-                      placeholder={botTokenConfigured ? '已配置（留空保持不变）' : '123456:ABC-DEF...'}
+                      placeholder={botTokenConfigured ? t('settingsSecretConfigured') : '123456:ABC-DEF...'}
                     />
                   </div>
                 </div>
               </Card>
 
               <Card className="space-y-3">
-                <h2 className="text-[15px] font-semibold">备份与报表导出</h2>
+                <h2 className="text-[15px] font-semibold">{t('settingsBackupTitle')}</h2>
                 <div className="flex flex-wrap gap-2">
                   <input
                     ref={importRef}
@@ -662,11 +714,11 @@ export function SettingsPage() {
                   />
                   <Button variant="secondary" onClick={() => void handleExportForwardWatches()}>
                     <Download className="w-3.5 h-3.5" />
-                    导出监听转发 JSON
+                    {t('settingsExportForwardJson')}
                   </Button>
                   <Button variant="secondary" onClick={() => importRef.current?.click()}>
                     <Upload className="w-3.5 h-3.5" />
-                    导入监听转发 JSON
+                    {t('settingsImportForwardJson')}
                   </Button>
                 </div>
                 <div className="pt-2 border-t border-line-subtle flex flex-wrap gap-2">
@@ -677,7 +729,7 @@ export function SettingsPage() {
                     onClick={() => exportTableMutation.mutate('channel')}
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
-                    导出频道统计表
+                    {t('settingsExportChannelTable')}
                   </Button>
                   <Button
                     variant="secondary"
@@ -685,7 +737,7 @@ export function SettingsPage() {
                     disabled={exportTableMutation.isPending}
                     onClick={() => exportTableMutation.mutate('link')}
                   >
-                    导出链接统计表
+                    {t('settingsExportLinkTable')}
                   </Button>
                   <Button
                     variant="secondary"
@@ -693,7 +745,7 @@ export function SettingsPage() {
                     disabled={exportTableMutation.isPending}
                     onClick={() => exportTableMutation.mutate('count')}
                   >
-                    导出计数统计表
+                    {t('settingsExportCountTable')}
                   </Button>
                   <Button
                     variant="secondary"
@@ -701,7 +753,7 @@ export function SettingsPage() {
                     disabled={exportTableMutation.isPending}
                     onClick={() => exportTableMutation.mutate('upload')}
                   >
-                    导出上传统计表
+                    {t('settingsExportUploadTable')}
                   </Button>
                 </div>
               </Card>
@@ -713,14 +765,14 @@ export function SettingsPage() {
             <div className="sticky bottom-[64px] lg:bottom-2 z-20 rounded-[10px] bg-accent-soft border border-focus px-4 py-2.5 flex items-center justify-between gap-2">
               <span className="text-[13px] font-medium text-accent flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4" />
-                已修改 {dirtyKeys.size} 项配置（未保存）
+                {fmt('settingsDirty', { count: dirtyKeys.size })}
               </span>
               <div className="flex items-center gap-2">
                 <Button size="sm" variant="secondary" onClick={handleReset}>
-                  重置
+                  {t('reset')}
                 </Button>
                 <Button size="sm" variant="primary" disabled={saveMutation.isPending} onClick={handleSave}>
-                  保存设置
+                  {t('saveSettings')}
                 </Button>
               </div>
             </div>

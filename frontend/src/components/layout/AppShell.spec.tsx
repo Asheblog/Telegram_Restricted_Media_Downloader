@@ -77,7 +77,33 @@ describe('AppShell sidebar collapse and footer layout', () => {
     expect(sidebar.getByRole('button', { name: '暗色' })).toBeInTheDocument();
     fireEvent.click(sidebar.getByRole('button', { name: '切换语言' }));
     expect(sidebar.getByRole('button', { name: 'Expand sidebar', expanded: false })).toBeInTheDocument();
+    expect(sidebar.getByRole('button', { name: 'Sign Out' })).toBeInTheDocument();
+    fireEvent.click(sidebar.getByRole('button', { name: 'Expand sidebar', expanded: false }));
+    expect(sidebar.getByText('WORKSPACE')).toBeInTheDocument();
+    expect(sidebar.getByRole('button', { name: 'Overview', current: 'page' })).toBeInTheDocument();
     fireEvent.click(sidebar.getByRole('button', { name: 'Sign Out' }));
     expect(logout).toHaveBeenCalledTimes(1);
+  });
+
+  it('exposes mobile navigation state and an accessible more-sheet that follows language', () => {
+    renderShell();
+    const moreTab = screen.getByRole('button', { name: '更多 ·1' });
+    expect(moreTab).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(moreTab).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(moreTab);
+
+    expect(moreTab).toHaveAttribute('aria-expanded', 'true');
+    const dialog = screen.getByRole('dialog', { name: '全部工作区' });
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: /系统设置/ })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '切换 English' }));
+    expect(screen.queryByRole('dialog', { name: '全部工作区' })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'More ·1' }));
+    const englishDialog = screen.getByRole('dialog', { name: 'All Workspaces' });
+    expect(within(englishDialog).getByRole('button', { name: /Settings/ })).toBeInTheDocument();
+    const sidebar = within(screen.getByRole('complementary'));
+    expect(sidebar.getByRole('button', { name: 'Overview' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('button', { name: 'Toggle theme' })).toBeInTheDocument();
   });
 });

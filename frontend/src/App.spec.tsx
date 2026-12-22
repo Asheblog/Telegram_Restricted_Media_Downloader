@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { api } from './api/client';
 import { ToastProvider } from './components/ui';
+import { I18nProvider, useI18n } from './contexts/I18nContext';
 
 const setup = (step: string) => ({
   ready: step !== 'api', wizard_active: step !== 'done', current_step: step,
@@ -11,12 +12,23 @@ const setup = (step: string) => ({
     rclone: { done: step === 'done', remote: 'archive-existing' }, bot: { done: step === 'done' } },
 });
 
-function mount(path = '/') {
-  window.history.replaceState({}, '', path);
-  render(<QueryClientProvider client={new QueryClient()}><ToastProvider><App /></ToastProvider></QueryClientProvider>);
+function LanguageToggle() {
+  const { toggleLang } = useI18n();
+  return <button onClick={toggleLang}>toggle-language</button>;
 }
 
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+function mount(path = '/') {
+  window.history.replaceState({}, '', path);
+  render(
+    <I18nProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <ToastProvider><App /></ToastProvider>
+      </QueryClientProvider>
+    </I18nProvider>,
+  );
+}
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 describe('首次打开控制台', () => {
   it('等待初始化状态，不提前读任务；按服务端步骤显示向导', async () => {
@@ -54,5 +66,35 @@ describe('首次打开控制台', () => {
     expect(await screen.findByRole('heading', { name: '工作台概览' })).toBeInTheDocument();
     expect(post).toHaveBeenLastCalledWith('/api/setup/bot/skip', {});
     expect(get).toHaveBeenCalledWith('/api/tasks');
+  });
+
+  it('uses the stored language for setup loading and error states', async () => {
+    localStorage.setItem('trmd_lang_v2', 'en');
+    let resolveStatus!: (value: never) => void;
+    vi.spyOn(api, 'get')
+      .mockImplementationOnce(() => new Promise((_, reject) => { resolveStatus = reject; }))
+      .mockRejectedValueOnce(new Error('gateway down'));
+    mount();
+    expect(screen.getByRole('status')).toHaveTextContent('Loading setup configuration…');
+    await act(async () => resolveStatus(undefined as never));
+    expect(await screen.findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent('Failed to load setup status: gateway down');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+  });
+
+  it('switches setup loading and retry labels live with the language', async () => {
+    vi.spyOn(api, 'get').mockRejectedValue(new Error('gateway down'));
+    window.history.replaceState({}, '', '/');
+    render(
+      <I18nProvider>
+        <LanguageToggle />
+        <QueryClientProvider client={new QueryClient()}>
+          <ToastProvider><App /></ToastProvider>
+        </QueryClientProvider>
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole('alert', {}, { timeout: 3000 })).toHaveTextContent('读取初始化状态失败：gateway down');
+    fireEvent.click(screen.getByRole('button', { name: 'toggle-language' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to load setup status: gateway down');
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 });

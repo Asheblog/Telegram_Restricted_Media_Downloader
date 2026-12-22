@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import {
   LayoutDashboard,
   ArrowLeftRight,
@@ -68,7 +68,17 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(readInitialCollapsed);
   const [moreOpen, setMoreOpen] = useState(false);
   const sidebarId = useId();
+  const moreId = useId();
   const toggleLabel = t(collapsed ? 'sidebarExpand' : 'sidebarCollapse');
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [moreOpen]);
 
   function toggleCollapsed() {
     const next = !collapsed;
@@ -167,7 +177,7 @@ export function AppShell({
 
           {!collapsed && (
             <div className="px-2 pt-2 pb-1.5 text-[11px] font-medium text-muted tracking-wide">
-              工作区
+              {t('workspaceGroup')}
             </div>
           )}
 
@@ -296,9 +306,10 @@ export function AppShell({
             type="button"
             onClick={toggleTheme}
             className="w-8 h-8 rounded-[8px] bg-subtle flex items-center justify-center text-secondary cursor-pointer"
-            aria-label="切换主题"
+            aria-label={t('toggleTheme')}
+            title={t('toggleTheme')}
           >
-            {theme === 'dark' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
+            {theme === 'dark' ? <Moon aria-hidden="true" className="w-4 h-4" /> : <Sun aria-hidden="true" className="w-4 h-4" />}
           </button>
         </header>
 
@@ -311,10 +322,10 @@ export function AppShell({
         <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[62px] bg-sidebar border-t border-line grid grid-cols-4 px-2 pt-1 pb-1.5">
           {(
             [
-              { key: 'overview', label: '概览', view: 'overview' as ViewKey, icon: LayoutDashboard },
-              { key: 'transfers', label: '转存', view: 'transfers' as ViewKey, icon: ArrowLeftRight },
-              { key: 'watches', label: '监听', view: 'watches' as ViewKey, icon: Eye },
-              { key: 'more', label: '更多', view: 'media' as ViewKey, icon: MoreHorizontal },
+              { key: 'overview', label: t('mobOverview'), view: 'overview' as ViewKey, icon: LayoutDashboard },
+              { key: 'transfers', label: t('mobTransfers'), view: 'transfers' as ViewKey, icon: ArrowLeftRight },
+              { key: 'watches', label: t('mobWatches'), view: 'watches' as ViewKey, icon: Eye },
+              { key: 'more', label: t('mobMore'), view: 'media' as ViewKey, icon: MoreHorizontal },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -326,6 +337,10 @@ export function AppShell({
               <button
                 key={tab.key}
                 type="button"
+                aria-current={active ? 'page' : undefined}
+                aria-haspopup={isMore ? 'dialog' : undefined}
+                aria-expanded={isMore ? moreOpen : undefined}
+                aria-controls={isMore ? moreId : undefined}
                 onClick={() => {
                   if (isMore) setMoreOpen(true);
                   else onNavigate(tab.view);
@@ -352,8 +367,14 @@ export function AppShell({
               className="fixed inset-0 bg-black/45"
               onClick={() => setMoreOpen(false)}
             />
-            <div className="relative z-10 w-full bg-surface rounded-t-2xl border-t border-line p-4 pb-7 space-y-2 shadow-2xl">
-              <div className="text-[13px] font-semibold text-secondary pb-1">全部工作区</div>
+            <div
+              id={moreId}
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('allWorkspaces')}
+              className="relative z-10 w-full bg-surface rounded-t-2xl border-t border-line p-4 pb-7 space-y-2 shadow-2xl"
+            >
+              <div className="text-[13px] font-semibold text-secondary pb-1">{t('allWorkspaces')}</div>
               {(
                 [
                   { key: 'media-archive', view: 'media' as ViewKey, label: t('navMedia'), icon: FolderArchive },
@@ -367,6 +388,7 @@ export function AppShell({
                   <button
                     key={item.key}
                     type="button"
+                    aria-current={active ? 'page' : undefined}
                     onClick={() => {
                       setMoreOpen(false);
                       onNavigate(item.view);
@@ -376,7 +398,7 @@ export function AppShell({
                       active ? 'bg-accent-soft text-accent font-medium' : 'text-primary hover:bg-subtle',
                     )}
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon aria-hidden="true" className="w-4 h-4" />
                     <span>{item.label}</span>
                     {item.key === 'media-archive' && (counts.failedItems || 0) > 0 && (
                       <span className="ml-auto mono text-[12px] px-2 py-0.5 rounded-full bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)]">
@@ -395,8 +417,8 @@ export function AppShell({
                   }}
                   className="flex-1 h-9 rounded-[8px] bg-subtle text-secondary text-[13px] flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <Radio className="w-4 h-4" />
-                  {lang === 'zh' ? '切换 English' : '切换中文'}
+                  <Radio aria-hidden="true" className="w-4 h-4" />
+                  {lang === 'zh' ? t('switchToEnglish') : t('switchToChinese')}
                 </button>
                 <button
                   type="button"
@@ -406,7 +428,7 @@ export function AppShell({
                   }}
                   className="flex-1 h-9 rounded-[8px] bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)] text-[13px] flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <LogOut className="w-4 h-4" />
+                  <LogOut aria-hidden="true" className="w-4 h-4" />
                   {t('logout')}
                 </button>
               </div>
