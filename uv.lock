@@ -220,7 +220,7 @@ wheels = [
 
 [[package]]
 name = "telegram-restricted-media-downloader"
-version = "0.2.275"
+version = "0.2.276"
 source = { editable = "." }
 dependencies = [
     { name = "kuricrypt" },
