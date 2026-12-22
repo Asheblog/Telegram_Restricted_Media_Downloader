@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import {
   LayoutDashboard,
   ArrowLeftRight,
@@ -9,8 +9,7 @@ import {
   LogOut,
   Sun,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
+  ChevronLeft,
   MoreHorizontal,
   Languages,
   Radio,
@@ -44,6 +43,16 @@ interface AppShellProps {
   children: ReactNode;
 }
 
+const SIDEBAR_STORAGE_KEY = 'trmd_sidebar_collapsed';
+
+function readInitialCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 export function AppShell({
   workspace,
   onNavigate,
@@ -56,8 +65,20 @@ export function AppShell({
 }: AppShellProps) {
   const { theme, toggleTheme } = useTheme();
   const { lang, toggleLang, t } = useI18n();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(readInitialCollapsed);
   const [moreOpen, setMoreOpen] = useState(false);
+  const sidebarId = useId();
+  const toggleLabel = t(collapsed ? 'sidebarExpand' : 'sidebarCollapse');
+
+  function toggleCollapsed() {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+    } catch {
+      // The sidebar still works when storage is disabled.
+    }
+  }
 
   const navItems: { key: NavWorkspace; view: ViewKey; label: string; icon: typeof LayoutDashboard; badge?: number; danger?: boolean }[] = [
     { key: 'overview', view: 'overview', label: t('navOverview'), icon: LayoutDashboard },
@@ -79,135 +100,178 @@ export function AppShell({
     sseStatus === 'live'
       ? t('sseLive')
       : sseStatus === 'paused'
-        ? 'SSE 已暂停'
+        ? t('ssePaused')
         : sseStatus === 'reconnecting'
           ? t('sseConnecting')
-          : 'SSE 离线';
+          : t('sseOffline');
+
+  const sseDotClass = clsx(
+    'w-[7px] h-[7px] rounded-full shrink-0',
+    sseStatus === 'live'
+      ? 'bg-[var(--color-status-success-text)]'
+      : sseStatus === 'reconnecting'
+        ? 'bg-[var(--color-status-warning-text)]'
+        : 'bg-muted',
+  );
+
+  const remoteLabel = activeRemote ? `PikPak · ${activeRemote}` : t('selfHostedConsole');
+  const themeLabel = t(theme === 'dark' ? 'themeDark' : 'themeLight');
+  const ThemeIcon = theme === 'dark' ? Moon : Sun;
+  const languageName = lang === 'zh' ? '中文' : 'EN';
+  const languageAction = t('switchLanguage');
+  const utilityClass = clsx(
+    'inline-flex items-center justify-center gap-1.5 whitespace-nowrap motion-safe:transition-colors cursor-pointer text-[12px]',
+    collapsed ? 'size-9 rounded-[8px]' : 'h-8 rounded-[7px]',
+  );
+  const utilitySurfaceClass = 'border border-line bg-surface hover:bg-subtle text-secondary hover:text-primary';
+  const utilityIconClass = collapsed ? 'size-4' : 'size-3.5';
 
   return (
     <div className="min-h-screen flex bg-canvas text-primary">
       {/* Desktop Sidebar */}
       <aside
         className={clsx(
-          'hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-sidebar border-r border-line transition-all duration-200',
+          'hidden lg:flex flex-col shrink-0 h-screen sticky top-0 bg-sidebar border-r border-line motion-safe:transition-[width,padding] motion-safe:duration-200',
           collapsed ? 'w-[68px] p-2.5' : 'w-[232px] px-3 py-4',
         )}
       >
-        {/* Brand */}
-        <div className={clsx('flex items-center gap-2.5 pb-4 pt-1', collapsed ? 'justify-center px-0' : 'px-1.5')}>
-          <div className="w-8 h-8 rounded-[8px] bg-brand text-white flex items-center justify-center font-bold text-[15px] shrink-0">
-            T
+        {/* Edge-mounted sidebar collapse handle */}
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          aria-label={toggleLabel}
+          aria-controls={sidebarId}
+          aria-expanded={!collapsed}
+          title={toggleLabel}
+          className="absolute right-0 translate-x-1/2 top-[22px] z-20 size-[24px] rounded-full border border-line bg-surface shadow-sm flex items-center justify-center text-secondary hover:text-primary hover:border-focus hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus motion-safe:transition-colors cursor-pointer"
+        >
+          <ChevronLeft
+            aria-hidden="true"
+            className={clsx('size-[14px] motion-safe:transition-transform motion-safe:duration-200', collapsed && 'rotate-180')}
+          />
+        </button>
+
+        <div id={sidebarId} className="flex flex-1 min-h-0 flex-col overflow-x-hidden overflow-y-auto overscroll-contain">
+          {/* Brand */}
+          <div className={clsx('flex items-center gap-2.5 pb-4 pt-1', collapsed ? 'justify-center px-0' : 'px-1.5')}>
+            <div className="w-8 h-8 rounded-[8px] bg-brand text-white flex items-center justify-center font-bold text-[15px] shrink-0">
+              T
+            </div>
+            {!collapsed && (
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold leading-tight truncate">{t('appTitle')}</div>
+                <div className="mono text-[11px] text-muted">v{version}</div>
+              </div>
+            )}
           </div>
+
           {!collapsed && (
-            <div className="min-w-0">
-              <div className="text-[13px] font-semibold leading-tight truncate">{t('appTitle')}</div>
-              <div className="mono text-[11px] text-muted">v{version}</div>
+            <div className="px-2 pt-2 pb-1.5 text-[11px] font-medium text-muted tracking-wide">
+              工作区
             </div>
           )}
-        </div>
 
-        {!collapsed && (
-          <div className="px-2 pt-2 pb-1.5 text-[11px] font-medium text-muted tracking-wide">
-            工作区
-          </div>
-        )}
+          <nav className="flex flex-col gap-1 flex-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const active = item.key === workspace;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  title={collapsed ? item.label : undefined}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => onNavigate(item.view)}
+                  className={clsx(
+                    'flex items-center gap-2.5 h-9 shrink-0 rounded-[8px] text-[13px] motion-safe:transition-colors cursor-pointer relative',
+                    collapsed ? 'w-9 mx-auto justify-center px-0' : 'w-full px-2.5',
+                    active
+                      ? 'bg-accent-soft text-accent font-medium'
+                      : 'text-secondary hover:bg-subtle hover:text-primary',
+                  )}
+                >
+                  <Icon aria-hidden="true" className="w-4 h-4 shrink-0" />
+                  <span className={collapsed ? 'sr-only' : 'flex-1 text-left truncate'}>{item.label}</span>
+                  {item.badge !== undefined && item.badge > 0 && (
+                    <span
+                      className={collapsed ? 'sr-only' : clsx(
+                        'mono text-[11px] px-1.5 py-0.5 rounded-full leading-none',
+                        item.danger
+                          ? 'bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)]'
+                          : 'bg-subtle text-secondary',
+                      )}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                  {collapsed && item.badge !== undefined && item.badge > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={clsx(
+                        'absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full',
+                        item.danger
+                          ? 'bg-[var(--color-status-danger-text)]'
+                          : 'bg-accent',
+                      )}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
-        <nav className="flex flex-col gap-1 flex-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = item.key === workspace;
-            return (
+          {/* Footer utility dock */}
+          <div className="mt-3 pt-3 border-t border-line-subtle shrink-0">
+            <div
+              title={sseLabel + ' · ' + remoteLabel}
+              className={collapsed
+                ? 'mx-auto mb-1.5 w-9 h-7 rounded-[7px] bg-subtle flex items-center justify-center'
+                : 'rounded-[8px] border border-line bg-surface px-2.5 py-2 space-y-0.5 mb-2.5'}
+            >
+              <div className="flex items-center gap-1.5 text-[12px] text-primary">
+                <span aria-hidden="true" className={sseDotClass} />
+                <span className={collapsed ? 'sr-only' : 'truncate'}>{sseLabel}</span>
+              </div>
+              <div className={collapsed ? 'sr-only' : 'mono text-[11px] text-muted truncate'}>{remoteLabel}</div>
+            </div>
+
+            <div className={clsx('gap-1.5', collapsed ? 'flex flex-col items-center' : 'grid grid-cols-2')}>
               <button
-                key={item.key}
                 type="button"
-                title={collapsed ? item.label : undefined}
-                onClick={() => onNavigate(item.view)}
+                onClick={toggleTheme}
+                aria-label={themeLabel}
+                title={themeLabel}
+                className={clsx(utilityClass, utilitySurfaceClass)}
+              >
+                <ThemeIcon aria-hidden="true" className={utilityIconClass} />
+                {!collapsed && <span>{themeLabel}</span>}
+              </button>
+              <button
+                type="button"
+                onClick={toggleLang}
+                aria-label={collapsed ? languageAction : languageAction + ': ' + languageName}
+                title={languageAction}
+                className={clsx(utilityClass, utilitySurfaceClass)}
+              >
+                <Languages aria-hidden="true" className={utilityIconClass} />
+                {!collapsed && <span>{languageName}</span>}
+              </button>
+              <button
+                type="button"
+                onClick={onLogout}
+                aria-label={t('logout')}
+                title={t('logout')}
                 className={clsx(
-                  'flex items-center gap-2.5 h-9 rounded-[8px] text-[13px] transition-colors cursor-pointer',
-                  collapsed ? 'justify-center px-0' : 'px-2.5',
-                  active
-                    ? 'bg-accent-soft text-accent font-medium'
-                    : 'text-secondary hover:bg-subtle hover:text-primary',
+                  utilityClass,
+                  !collapsed && 'col-span-2',
+                  'text-secondary hover:bg-[var(--color-status-danger-bg)] hover:text-[var(--color-status-danger-text)]',
                 )}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                {!collapsed && <span className="flex-1 text-left truncate">{item.label}</span>}
-                {!collapsed && item.badge !== undefined && item.badge > 0 && (
-                  <span
-                    className={clsx(
-                      'mono text-[11px] px-1.5 py-0.5 rounded-full leading-none',
-                      item.danger
-                        ? 'bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)]'
-                        : 'bg-subtle text-secondary',
-                    )}
-                  >
-                    {item.badge}
-                  </span>
-                )}
+                <LogOut aria-hidden="true" className={utilityIconClass} />
+                {!collapsed && <span>{t('logout')}</span>}
               </button>
-            );
-          })}
-        </nav>
-
-        {/* Bottom SSE Status Card */}
-        {!collapsed && (
-          <div className="mt-3 rounded-[8px] border border-line bg-surface px-2.5 py-2 space-y-0.5">
-            <div className="flex items-center gap-1.5 text-[12px] text-primary">
-              <span
-                className={clsx(
-                  'w-[7px] h-[7px] rounded-full shrink-0',
-                  sseStatus === 'live'
-                    ? 'bg-[var(--color-status-success-text)]'
-                    : sseStatus === 'reconnecting'
-                      ? 'bg-[var(--color-status-warning-text)]'
-                      : 'bg-muted',
-                )}
-              />
-              <span className="truncate">{sseLabel}</span>
-            </div>
-            <div className="mono text-[11px] text-muted truncate">
-              {activeRemote ? `PikPak · ${activeRemote}` : 'TRMD 自托管控制台'}
             </div>
           </div>
-        )}
-
-        {/* Utilities */}
-        <div className={clsx('flex items-center gap-1.5 pt-2.5', collapsed ? 'flex-col' : 'flex-wrap')}>
-          <button
-            type="button"
-            onClick={toggleTheme}
-            title={theme === 'dark' ? t('themeDark') : t('themeLight')}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-subtle text-[12px] text-secondary hover:text-primary cursor-pointer"
-          >
-            {theme === 'dark' ? <Moon className="w-3.5 h-3.5" /> : <Sun className="w-3.5 h-3.5" />}
-            {!collapsed && <span>{theme === 'dark' ? t('themeDark') : t('themeLight')}</span>}
-          </button>
-          <button
-            type="button"
-            onClick={toggleLang}
-            title="Language"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] bg-subtle text-[12px] text-secondary hover:text-primary cursor-pointer"
-          >
-            <Languages className="w-3.5 h-3.5" />
-            {!collapsed && <span>{lang === 'zh' ? '中文' : 'EN'}</span>}
-          </button>
-          <button
-            type="button"
-            onClick={onLogout}
-            title={t('logout')}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-[6px] text-[12px] text-muted hover:text-[var(--color-status-danger-text)] cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            {!collapsed && <span>{t('logout')}</span>}
-          </button>
-          <button
-            type="button"
-            onClick={() => setCollapsed((c) => !c)}
-            className="ml-auto p-1 rounded-[6px] text-muted hover:bg-subtle hover:text-primary cursor-pointer"
-            title="折叠侧栏"
-          >
-            {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
-          </button>
         </div>
       </aside>
 

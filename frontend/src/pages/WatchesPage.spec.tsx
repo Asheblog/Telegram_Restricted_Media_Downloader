@@ -1,0 +1,191 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { WatchesPage } from './WatchesPage';
+import { api } from '../api/client';
+import type { WatchEventsResponse } from '../api/types';
+import { ToastProvider } from '../components/ui';
+
+const WATCH = {
+  id: 'watch-forward', type: 'forward', source_link: 'https://t.me/example_watch_forward',
+  target_link: 'https://t.me/example_watch_target', status: 'running',
+};
+
+const DOWNLOAD_WATCH = {
+  id: 'watch-download', type: 'download', source_link: 'https://t.me/example_watch_download', status: 'running',
+};
+
+function makeEventsResponse(limit: number, offset: number, total = 20): WatchEventsResponse {
+  return {
+    total,
+    status_counts: { all: 20, success: 15, skipped: 5, failure: 0 },
+    events: Array.from({ length: Math.min(limit, Math.max(0, total - offset)) }, (_, i) => ({
+      id: offset + i + 1,
+      watch_id: WATCH.id,
+      status: 'success',
+      message: '转发成功 #' + (offset + i + 1),
+      created_at: '2026-12-22T01:00:00Z',
+    })),
+  };
+}
+
+function mountWatches() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <ToastProvider>
+        <WatchesPage sseLive />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
+function mockWatchesApi({
+  loadEvents = (url: URL) => makeEventsResponse(
+    Number(url.searchParams.get('limit')),
+    Number(url.searchParams.get('offset')),
+    url.searchParams.get('status') === 'success' ? 15 : 20,
+  ),
+  getDownloadCount = () => 10,
+}: {
+  loadEvents?: (url: URL) => WatchEventsResponse | Promise<WatchEventsResponse>;
+  getDownloadCount?: () => number;
+} = {}) {
+  const eventCalls: URL[] = [];
+  vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+    const url = new URL(path, 'http://localhost');
+    if (url.pathname === '/api/watches') return { watches: [WATCH, DOWNLOAD_WATCH] } as never;
+    if (url.pathname === '/api/settings') return { settings: {}, schema: {} } as never;
+    if (url.pathname.endsWith('/events')) {
+      eventCalls.push(url);
+      return (await loadEvents(url)) as never;
+    }
+    if (url.pathname.endsWith('/download-tasks')) {
+      return {
+        tasks: Array.from({ length: getDownloadCount() }, (_, i) => ({
+          id: i + 1, status: 'completed', display_file_name: '下载任务 ' + (i + 1),
+          completed_items: 1, total_items: 1, updated_at: '2026-12-22T01:00:00Z',
+        })),
+      } as never;
+    }
+    if (url.pathname.endsWith('/deferred-comments')) {
+      return {
+        captures: Array.from({ length: 10 }, (_, i) => ({
+          id: i + 1, source_message_id: 100 + i, watch_id: WATCH.id, status: 'done', due_at: 1797901200,
+        })),
+      } as never;
+    }
+    throw new Error('Unexpected request: ' + path);
+  });
+  return eventCalls;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('WatchesPage event stream pagination', () => {
+  it('renders the requested page and resets the first request on filter, page-size and watch changes', async () => {
+    const eventCalls = mockWatchesApi();
+    mountWatches();
+    fireEvent.click(await screen.findByText(WATCH.source_link));
+
+    expect(await screen.findByText('第 1 / 3 页 · 共 20 条')).toBeInTheDocument();
+    expect(eventCalls[0].searchParams.get('limit')).toBe('8');
+    expect(eventCalls[0].searchParams.get('offset')).toBe('0');
+    expect(screen.getByText('转发成功 #8')).toBeInTheDocument();
+    expect(screen.queryByText('转发成功 #9')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(await screen.findByText('转发成功 #9')).toBeInTheDocument();
+    expect(screen.queryByText('转发成功 #8')).not.toBeInTheDocument();
+    expect(eventCalls.at(-1)?.searchParams.get('offset')).toBe('8');
+
+    fireEvent.click(screen.getByRole('button', { name: '成功 15' }));
+    expect(await screen.findByText('第 1 / 2 页 · 共 15 条')).toBeInTheDocument();
+    expect(eventCalls.find((url) => url.searchParams.get('status') === 'success')?.searchParams.get('offset')).toBe('0');
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(await screen.findByText('转发成功 #9')).toBeInTheDocument();
+    const pageSize = screen.getByLabelText('每页显示条数');
+    expect(screen.getByRole('option', { name: '10 条/页' })).toBeInTheDocument();
+    fireEvent.change(pageSize, { target: { value: '5' } });
+    expect(await screen.findByText('转发成功 #5')).toBeInTheDocument();
+    expect(screen.queryByText('转发成功 #6')).not.toBeInTheDocument();
+    expect(eventCalls.at(-1)?.searchParams.get('limit')).toBe('5');
+    expect(eventCalls.at(-1)?.searchParams.get('offset')).toBe('0');
+    expect(eventCalls.at(-1)?.searchParams.get('status')).toBe('success');
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(await screen.findByText('转发成功 #6')).toBeInTheDocument();
+    fireEvent.click(screen.getByText(DOWNLOAD_WATCH.source_link));
+    expect(await screen.findByText('转发成功 #1')).toBeInTheDocument();
+    expect(eventCalls.find((url) => url.pathname.includes(DOWNLOAD_WATCH.id))?.searchParams.get('offset')).toBe('0');
+  });
+
+  it('keeps pagination controls in place and shows loading, not empty or stale rows, while a page loads', async () => {
+    let finishPage!: (response: WatchEventsResponse) => void;
+    const nextPage = new Promise<WatchEventsResponse>((resolve) => { finishPage = resolve; });
+    mockWatchesApi({
+      loadEvents: (url) => url.searchParams.get('offset') === '8' ? nextPage : makeEventsResponse(8, 0),
+    });
+    mountWatches();
+    fireEvent.click(await screen.findByText(WATCH.source_link));
+    expect(await screen.findByText('转发成功 #8')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.getByRole('status')).toHaveTextContent('正在读取事件流');
+    expect(screen.getByLabelText('每页显示条数')).toBeInTheDocument();
+    expect(screen.queryByText('暂无事件记录')).not.toBeInTheDocument();
+    expect(screen.queryByText('转发成功 #8')).not.toBeInTheDocument();
+    finishPage(makeEventsResponse(8, 8));
+    expect(await screen.findByText('转发成功 #9')).toBeInTheDocument();
+  });
+});
+
+describe('WatchesPage local inspector pagination', () => {
+  it('pages downloads locally and stays on the valid page as the list shrinks and grows', async () => {
+    let total = 10;
+    const events = mockWatchesApi({ getDownloadCount: () => total });
+    const client = mountWatches();
+    fireEvent.click(await screen.findByRole('button', { name: /监听下载/ }));
+    fireEvent.click(await screen.findByText(DOWNLOAD_WATCH.source_link));
+    expect(await screen.findByText('下载任务 8')).toBeInTheDocument();
+    expect(screen.queryByText('下载任务 9')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.getByText('下载任务 9')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
+
+    async function refreshDownloads(count: number) {
+      total = count;
+      await act(() => client.invalidateQueries({ queryKey: ['watch-download-tasks'] }));
+    }
+    await refreshDownloads(8);
+    expect(await screen.findByText('下载任务 8')).toBeInTheDocument();
+    await refreshDownloads(10);
+    expect(await screen.findByText('第 1 / 2 页 · 已加载 10 条')).toBeInTheDocument();
+    expect(screen.queryByText('下载任务 9')).not.toBeInTheDocument();
+    expect(events).toHaveLength(0);
+  });
+
+  it('pages deferred captures locally and starts on the first page after changing tabs', async () => {
+    mockWatchesApi();
+    mountWatches();
+    await screen.findByText(WATCH.source_link);
+    fireEvent.click(screen.getByRole('button', { name: '评论区延迟队列' }));
+    fireEvent.click(screen.getByText(WATCH.source_link));
+    expect(await screen.findByText('#107')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.getByText('#108')).toBeInTheDocument();
+    expect(screen.queryByText('#107')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: /活跃监听/ }));
+    fireEvent.click(screen.getByRole('button', { name: '评论区延迟队列' }));
+    expect(await screen.findByText('#107')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '上一页' })).toBeDisabled();
+  });
+});

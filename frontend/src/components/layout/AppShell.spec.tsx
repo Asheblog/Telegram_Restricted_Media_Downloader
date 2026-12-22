@@ -1,0 +1,83 @@
+import { StrictMode } from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '../../contexts/I18nContext';
+import { ThemeProvider } from '../../contexts/ThemeContext';
+import { AppShell } from './AppShell';
+
+function renderShell(onLogout = vi.fn()) {
+  return render(
+    <StrictMode>
+      <ThemeProvider>
+        <I18nProvider>
+          <AppShell
+            workspace="overview"
+            onNavigate={vi.fn()}
+            version="0.2.273"
+            sseStatus="live"
+            activeRemote="pikpak"
+            counts={{ activeTasks: 1, watches: 2, failedItems: 1 }}
+            onLogout={onLogout}
+          >
+            <div>content</div>
+          </AppShell>
+        </I18nProvider>
+      </ThemeProvider>
+    </StrictMode>,
+  );
+}
+
+beforeEach(() => {
+  localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe('AppShell sidebar collapse and footer layout', () => {
+  it('restores the sidebar after remount and saves each toggle once', () => {
+    const { unmount } = renderShell();
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const sidebarWrites = () => setItem.mock.calls.filter(([key]) => key === 'trmd_sidebar_collapsed');
+    const sidebar = within(screen.getByRole('complementary'));
+
+    const toggle = sidebar.getByRole('button', { name: '折叠侧栏' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(sidebar.getByText('TRMD Console')).toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(sidebarWrites()).toEqual([['trmd_sidebar_collapsed', '1']]);
+    unmount();
+
+    renderShell();
+    const expand = screen.getByRole('button', { name: '展开侧栏', expanded: false });
+    fireEvent.click(expand);
+    expect(expand).toHaveAttribute('aria-expanded', 'true');
+    expect(sidebarWrites()).toEqual([
+      ['trmd_sidebar_collapsed', '1'],
+      ['trmd_sidebar_collapsed', '0'],
+    ]);
+  });
+
+  it('keeps connection text and utility actions available in the collapsed dock', () => {
+    localStorage.setItem('trmd_sidebar_collapsed', '1');
+    localStorage.setItem('trmd_theme_v2', 'light');
+    const logout = vi.fn();
+    renderShell(logout);
+    const sidebar = within(screen.getByRole('complementary'));
+
+    expect(sidebar.getByText('SSE 实时推送')).toBeInTheDocument();
+    expect(sidebar.getByText('PikPak · pikpak')).toBeInTheDocument();
+    expect(sidebar.getByRole('button', { name: '工作台概览', current: 'page' })).toBeInTheDocument();
+    expect(sidebar.getByRole('button', { name: '媒体与归档 1' })).toBeInTheDocument();
+    fireEvent.click(sidebar.getByRole('button', { name: '浅色' }));
+    expect(sidebar.getByRole('button', { name: '暗色' })).toBeInTheDocument();
+    fireEvent.click(sidebar.getByRole('button', { name: '切换语言' }));
+    expect(sidebar.getByRole('button', { name: 'Expand sidebar', expanded: false })).toBeInTheDocument();
+    fireEvent.click(sidebar.getByRole('button', { name: 'Sign Out' }));
+    expect(logout).toHaveBeenCalledTimes(1);
+  });
+});
