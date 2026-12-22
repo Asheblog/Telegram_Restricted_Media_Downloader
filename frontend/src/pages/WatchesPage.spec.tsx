@@ -364,4 +364,53 @@ describe('WatchesPage event scope filtering', () => {
     fireEvent.click(todayBtnEn);
     expect(await screen.findByText('No events today')).toBeInTheDocument();
   });
+
+  it('shows fallback queue button on forward watches and opens live download-fallback progress', async () => {
+    const forwardWithFallback = {
+      ...WATCH,
+      download_queue_count: 1,
+      download_completed_count: 2,
+    };
+    vi.spyOn(api, 'get').mockImplementation(async (path: string) => {
+      const url = new URL(path, 'http://localhost');
+      if (url.pathname === '/api/watches') return { watches: [forwardWithFallback] } as never;
+      if (url.pathname === '/api/settings') return { settings: {}, schema: {} } as never;
+      if (url.pathname.endsWith('/events')) {
+        return makeEventsResponse(8, 0, 1) as never;
+      }
+      if (url.pathname.endsWith('/download-tasks')) {
+        return {
+          watch_id: forwardWithFallback.id,
+          counts: { active: 1, completed: 2, failed: 0 },
+          tasks: [{
+            id: 99,
+            status: 'running',
+            execution_mode: 'watch_inline',
+            display_file_name: 'fallback-clip.mp4',
+            source_link: 'https://t.me/example/99',
+            completed_items: 0,
+            total_items: 1,
+            progress_percent: 0,
+            updated_at: '2026-12-22T15:45:00Z',
+            active_phase: 'downloading',
+            active_progress_current: 30 * 1024 * 1024,
+            active_progress_total: 100 * 1024 * 1024,
+            active_progress_percent: 30,
+            active_speed_bps: 2 * 1024 * 1024,
+          }],
+        } as never;
+      }
+      throw new Error('Unexpected request: ' + path);
+    });
+
+    mountWatches();
+    const table = await screen.findByRole('table');
+    const fallbackBtn = within(table).getByRole('button', { name: '回退队列 1 · 完成 2' });
+    fireEvent.click(fallbackBtn);
+
+    expect(await screen.findByText('fallback-clip.mp4')).toBeInTheDocument();
+    expect(screen.getByText(/下载中/)).toBeInTheDocument();
+    expect(screen.getByText(/30%/)).toBeInTheDocument();
+    expect(screen.getByText(/2\.00 MB\/s/)).toBeInTheDocument();
+  });
 });

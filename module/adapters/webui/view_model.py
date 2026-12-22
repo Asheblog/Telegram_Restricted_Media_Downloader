@@ -49,6 +49,21 @@ class WebUiViewModel:
     def __init__(self, store: TransferStore):
         self.store = store
 
+    def _build_task_models(self, tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        task_ids = [int(task['id']) for task in tasks]
+        counts_by_task = self._status_counts_by_task(task_ids)
+        active_items_by_task = self._active_items_by_task(task_ids)
+        file_names_by_task = self._file_names_by_task(task_ids)
+        return [
+            self.task_model(
+                task,
+                counts_by_task.get(int(task['id']), {}),
+                active_items_by_task.get(int(task['id'])),
+                preferred_file_name=file_names_by_task.get(int(task['id'])),
+            )
+            for task in tasks
+        ]
+
     def task_list(self, limit: int = 100) -> dict[str, Any]:
         from module.persistence.transfer_store import ExecutionMode
 
@@ -56,21 +71,71 @@ class WebUiViewModel:
             limit=limit,
             exclude_execution_mode=ExecutionMode.WATCH_INLINE,
         )
-        task_ids = [int(task['id']) for task in tasks]
-        counts_by_task = self._status_counts_by_task(task_ids)
-        active_items_by_task = self._active_items_by_task(task_ids)
-        file_names_by_task = self._file_names_by_task(task_ids)
+        watch_inline_active = self.watch_inline_tasks(limit=20, active_only=True)
         return {
-            'tasks': [
-                self.task_model(
-                    task,
-                    counts_by_task.get(int(task['id']), {}),
-                    active_items_by_task.get(int(task['id'])),
-                    preferred_file_name=file_names_by_task.get(int(task['id'])),
-                )
-                for task in tasks
-            ],
+            'tasks': self._build_task_models(tasks),
+            'watch_inline_active_tasks': watch_inline_active['tasks'],
+            'watch_inline_stats': watch_inline_active['counts'],
             'task_stats': self.task_stats(),
+        }
+
+    def watch_inline_stats(self) -> dict[str, int]:
+        from module.persistence.transfer_store import ExecutionMode
+
+        with self.store.connect() as conn:
+            rows = conn.execute(
+                '''
+                SELECT status, COUNT(*) AS count
+                FROM transfer_tasks
+                WHERE COALESCE(execution_mode, ?) = ?
+                GROUP BY status
+                ''',
+                (
+                    ExecutionMode.WEB_QUEUE,
+                    ExecutionMode.WATCH_INLINE,
+                ),
+            ).fetchall()
+        counts = {
+            str(row['status']): int(row['count'] or 0)
+            for row in rows
+        }
+        running = counts.get(TransferStatus.RUNNING, 0)
+        pending = counts.get(TransferStatus.PENDING, 0)
+        paused = counts.get(TransferStatus.PAUSED, 0) + counts.get(TransferStatus.PAUSING, 0)
+        completed = counts.get(TransferStatus.SUCCESS, 0) + counts.get(TransferStatus.SKIPPED, 0)
+        failed = counts.get(TransferStatus.FAILURE, 0)
+        return {
+            'total': sum(counts.values()),
+            'running': running,
+            'pending': pending,
+            'paused': paused,
+            'active': running + pending + paused,
+            'completed': completed,
+            'failed': failed,
+        }
+
+    def watch_inline_tasks(self, limit: int = 100, *, active_only: bool = False) -> dict[str, Any]:
+        from module.persistence.transfer_store import ExecutionMode
+
+        if active_only:
+            tasks = self.store.list_tasks(
+                limit=limit,
+                execution_mode=ExecutionMode.WATCH_INLINE,
+                statuses=(
+                    TransferStatus.PENDING,
+                    TransferStatus.RUNNING,
+                    TransferStatus.PAUSING,
+                    TransferStatus.PAUSED,
+                ),
+            )
+        else:
+            tasks = self.store.list_tasks(
+                limit=limit,
+                execution_mode=ExecutionMode.WATCH_INLINE,
+            )
+        return {
+            'tasks': self._build_task_models(tasks),
+            'counts': self.watch_inline_stats(),
         }
 
     def task_stats(self) -> dict[str, int]:
@@ -148,19 +213,7 @@ class WebUiViewModel:
             if len(matched) >= limit:
                 break
 
-        task_ids = [int(task['id']) for task in matched]
-        counts_by_task = self._status_counts_by_task(task_ids)
-        active_items_by_task = self._active_items_by_task(task_ids)
-        file_names_by_task = self._file_names_by_task(task_ids)
-        models = [
-            self.task_model(
-                task,
-                counts_by_task.get(int(task['id']), {}),
-                active_items_by_task.get(int(task['id'])),
-                preferred_file_name=file_names_by_task.get(int(task['id'])),
-            )
-            for task in matched
-        ]
+        models = self._build_task_models(matched)
         counts = {'active': 0, 'completed': 0, 'failed': 0}
         for model in models:
             bucket = self.watch_download_status_bucket(model.get('status'))

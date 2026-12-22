@@ -10,6 +10,15 @@ from module.adapters.webui.view_model import WebUiViewModel
 
 def handle_get(handler, server, parsed) -> bool:
     if parsed.path == '/api/tasks':
+        query = parse_qs(parsed.query)
+        execution_mode = str((query.get('execution_mode') or [''])[0]).strip()
+        if execution_mode == 'watch_inline':
+            limit = handler._query_int(query, 'limit', 100)
+            active_only = str((query.get('active_only') or [''])[0]).lower() in ('1', 'true', 'yes')
+            handler._send_json(
+                server.view_model.watch_inline_tasks(limit=limit, active_only=active_only)
+            )
+            return True
         settings = server.get_settings()
         user = (settings or {}).get('user') or {}
         payload = server.view_model.task_list()

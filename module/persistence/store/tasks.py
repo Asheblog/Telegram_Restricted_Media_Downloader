@@ -2,7 +2,7 @@
 import datetime
 import os
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from module.core.archive_title_source import normalize_archive_title_source
 from module.core.media_types import normalize_media_types, serialize_media_types
@@ -98,6 +98,7 @@ class TasksMixin:
         execution_mode: Optional[str] = None,
         exclude_execution_mode: Optional[str] = None,
         watch_id: Optional[str] = None,
+        statuses: Optional[Sequence[str]] = None,
     ) -> List[Dict[str, Any]]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -110,6 +111,11 @@ class TasksMixin:
         if watch_id:
             clauses.append("watch_id = ?")
             params.append(watch_id)
+        if statuses:
+            status_list = list(statuses)
+            placeholders = ", ".join("?" for _ in status_list)
+            clauses.append(f"status IN ({placeholders})")
+            params.extend(status_list)
         where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         params.append(limit)
         with self.connect() as conn:

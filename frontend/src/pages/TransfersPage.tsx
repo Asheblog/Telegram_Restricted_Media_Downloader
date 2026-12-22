@@ -12,7 +12,12 @@ import {
   History,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { TasksResponse, TaskModel, TaskDetailResponse } from '../api/types';
+import type {
+  TasksResponse,
+  TaskModel,
+  TaskDetailResponse,
+  WatchInlineTasksResponse,
+} from '../api/types';
 import {
   Button,
   Card,
@@ -28,9 +33,10 @@ import {
   useToast,
 } from '../components/ui';
 import { formatTime, formatBytes } from '../lib/format';
+import { describeItemProgress, describeTaskProgress } from '../lib/taskProgress';
 import { useI18n, useMessage } from '../contexts/I18nContext';
 
-type TransferSubTab = 'tasks' | 'channel-download' | 'upload' | 'operations';
+type TransferSubTab = 'tasks' | 'watch-fallback' | 'channel-download' | 'upload' | 'operations';
 
 type OperationStatus = 'pending' | 'running' | 'success' | 'failure';
 
@@ -134,7 +140,7 @@ function validateMessageRange(
 export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferSubTab }) {
   const queryClient = useQueryClient();
   const { notify } = useToast();
-  const { t } = useI18n();
+  const { lang, t } = useI18n();
   const fmt = useMessage();
   const [tab, setTab] = useState<TransferSubTab>(initialTab);
   const [statusFilter, setStatusFilter] = useState<'all' | 'running' | 'paused' | 'failed' | 'completed'>('all');
@@ -174,6 +180,14 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
     queryKey: ['tasks'],
     queryFn: () => api.get<TasksResponse>('/api/tasks'),
     refetchInterval: 15000,
+  });
+
+  const watchInlineQuery = useQuery({
+    queryKey: ['tasks', 'watch-inline'],
+    queryFn: () =>
+      api.get<WatchInlineTasksResponse>('/api/tasks?execution_mode=watch_inline&limit=100'),
+    enabled: tab === 'watch-fallback',
+    refetchInterval: 5000,
   });
 
   const opsQuery = useQuery({
@@ -267,6 +281,9 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
 
   const tasks = tasksQuery.data?.tasks ?? [];
   const taskStats = tasksQuery.data?.task_stats;
+  const watchInlineStats = tasksQuery.data?.watch_inline_stats;
+  const watchFallbackTasks = watchInlineQuery.data?.tasks ?? [];
+  const watchFallbackCounts = watchInlineQuery.data?.counts ?? watchInlineStats;
 
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) => {
@@ -282,6 +299,21 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
       return true;
     });
   }, [tasks, statusFilter, search]);
+
+  const filteredWatchFallbackTasks = useMemo(() => {
+    return watchFallbackTasks.filter((t) => {
+      if (statusFilter === 'running' && t.status !== 'running' && t.status !== 'pending') return false;
+      if (statusFilter === 'paused' && t.status !== 'paused' && t.status !== 'pausing') return false;
+      if (statusFilter === 'failed' && t.status !== 'failure') return false;
+      if (statusFilter === 'completed' && t.status !== 'success' && t.status !== 'skipped') return false;
+      if (search.trim()) {
+        const q = search.trim().toLowerCase();
+        const hay = `${t.id} ${t.source_link} ${t.target_link} ${t.display_file_name} ${t.target_profile} ${t.watch_id || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [watchFallbackTasks, statusFilter, search]);
 
   function handleSubmitCreate() {
     const errors = validateMessageRange(startId, endId, t);
@@ -312,6 +344,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
   }
 
   const detail = detailQuery.data;
+  const detailProgress = detail ? describeTaskProgress(detail.task, lang) : null;
 
   return (
     <div className="space-y-4">
@@ -340,6 +373,7 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
         onChange={setTab}
         items={[
           { key: 'tasks', label: t('tabTransferTasks'), badge: tasks.length },
+          { key: 'watch-fallback', label: t('tabWatchFallback'), badge: watchInlineStats?.total || undefined },
           { key: 'channel-download', label: t('tabChannelDownload') },
           { key: 'upload', label: t('tabLocalUpload') },
           { key: 'operations', label: t('tabOperationHistory') },
@@ -430,7 +464,9 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredTasks.map((task, idx) => (
+                      {filteredTasks.map((task, idx) => {
+                        const progress = describeTaskProgress(task, lang);
+                        return (
                         <tr
                           key={task.id}
                           className={`border-t border-line-subtle ${idx % 2 === 1 ? 'bg-subtle/40' : ''}`}
@@ -453,7 +489,12 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                             <div className="mono text-[12px] text-secondary">
                               {task.completed_items} / {task.total_items} ({task.progress_percent}%)
                             </div>
-                            <ProgressBar percent={task.progress_percent} className="mt-1 h-[4px]" />
+                            {progress.summaryText && (
+                              <div className="mono text-[11px] text-secondary mt-0.5">
+                                {progress.summaryText}
+                              </div>
+                            )}
+                            <ProgressBar percent={progress.barPercent} className="mt-1 h-[4px]" />
                           </td>
                           <td className="py-2.5 px-3">
                             <StatusBadge status={task.status} />
@@ -509,14 +550,17 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
 
                 {/* Mobile Cards */}
                 <div className="md:hidden divide-y divide-line-subtle">
-                  {filteredTasks.map((task) => (
+                  {filteredTasks.map((task) => {
+                    const progress = describeTaskProgress(task, lang);
+                    return (
                     <div key={task.id} className="p-3.5 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -531,7 +575,12 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                           {task.completed_items} / {task.total_items} ({task.progress_percent}%)
                         </span>
                       </div>
-                      <ProgressBar percent={task.progress_percent} />
+                      {progress.summaryText && (
+                        <div className="mono text-[11px] text-secondary">
+                          {progress.summaryText}
+                        </div>
+                      )}
+                      <ProgressBar percent={progress.barPercent} />
                       <div className="flex items-center justify-end gap-2 pt-1">
                         {task.can_pause && (
                           <Button size="sm" variant="secondary" onClick={() => actionMutation.mutate({ id: task.id, action: 'pause' })}>
@@ -564,7 +613,203 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                         )}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </Card>
+        </>
+      )}
+
+      {tab === 'watch-fallback' && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  ['all', fmt('transfersFilterAll', { count: watchFallbackCounts?.total ?? watchFallbackTasks.length })],
+                  ['running', fmt('transfersFilterRunning', { count: watchFallbackCounts?.active ?? 0 })],
+                  ['paused', fmt('transfersFilterPaused', { count: watchFallbackCounts?.paused ?? 0 })],
+                  ['failed', fmt('transfersFilterFailed', { count: watchFallbackCounts?.failed ?? 0 })],
+                  ['completed', fmt('transfersFilterCompleted', { count: watchFallbackCounts?.completed ?? 0 })],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  aria-pressed={statusFilter === key}
+                  onClick={() => setStatusFilter(key)}
+                  className={
+                    statusFilter === key
+                      ? 'px-2.5 py-1 rounded-full text-[12px] font-medium bg-brand text-white cursor-pointer'
+                      : 'px-2.5 py-1 rounded-full text-[12px] bg-surface border border-line text-secondary hover:text-primary cursor-pointer'
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:w-[230px]">
+              <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                aria-label={t('searchTasksLabel')}
+                placeholder={t('searchTasksPlaceholder')}
+                className="pl-8 h-[30px]"
+              />
+            </div>
+          </div>
+
+          <Card padded={false} className="overflow-hidden">
+            {watchInlineQuery.isLoading ? (
+              <div role="status" className="py-12 text-center text-[13px] text-muted">{t('tasksLoading')}</div>
+            ) : watchInlineQuery.isError ? (
+              <div role="alert" className="flex flex-col items-center gap-3 py-10 px-4 text-center text-[13px] text-[var(--color-status-danger-text)]">
+                <span>{t('tasksLoadError')}{(watchInlineQuery.error as Error).message}</span>
+                <Button size="sm" variant="secondary" onClick={() => void watchInlineQuery.refetch()}>{t('retry')}</Button>
+              </div>
+            ) : filteredWatchFallbackTasks.length === 0 ? (
+              watchFallbackTasks.length === 0 ? (
+                <EmptyState
+                  title={t('emptyWatchFallbackTitle')}
+                  description={t('emptyWatchFallbackDesc')}
+                />
+              ) : (
+                <EmptyState
+                  title={t('emptyFilteredTasksTitle')}
+                  description={t('emptyFilteredTasksDesc')}
+                />
+              )
+            ) : (
+              <>
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-subtle text-[12px] text-muted">
+                        <th className="py-2.5 px-3.5 font-normal">{t('colId')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colSourceContent')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colTargetProfile')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colProgress')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colStatus')}</th>
+                        <th className="py-2.5 px-3 font-normal">{t('colUpdatedAt')}</th>
+                        <th className="py-2.5 px-3.5 font-normal text-right">{t('colActions')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredWatchFallbackTasks.map((task, idx) => {
+                        const progress = describeTaskProgress(task, lang);
+                        return (
+                          <tr
+                            key={task.id}
+                            className={`border-t border-line-subtle ${idx % 2 === 1 ? 'bg-subtle/40' : ''}`}
+                          >
+                            <td className="py-2.5 px-3.5 mono text-[12px] text-accent whitespace-nowrap">
+                              #{task.id}
+                            </td>
+                            <td className="py-2.5 px-3 max-w-[260px]">
+                              <div className="text-[13px] font-medium text-primary truncate" title={task.display_file_name || task.source_link}>
+                                {task.display_file_name || task.source_link}
+                              </div>
+                              <div className="text-[11px] text-muted truncate" title={task.source_link}>
+                                {task.source_link}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-3 text-[12px] text-secondary whitespace-nowrap">
+                              {task.target_profile || 'pikpak'}
+                            </td>
+                            <td className="py-2.5 px-3 min-w-[170px]">
+                              <div className="mono text-[12px] text-secondary">
+                                {progress.summaryText || `${task.completed_items} / ${task.total_items} (${task.progress_percent}%)`}
+                              </div>
+                              <ProgressBar percent={progress.barPercent} className="mt-1 h-[4px]" />
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <StatusBadge status={task.status} />
+                            </td>
+                            <td className="py-2.5 px-3 mono text-[12px] text-muted whitespace-nowrap">
+                              {formatTime(task.updated_at)}
+                            </td>
+                            <td className="py-2.5 px-3.5">
+                              <div className="flex items-center justify-end gap-1.5">
+                                {task.can_retry && (
+                                  <Button
+                                    size="sm"
+                                    variant="primary"
+                                    onClick={() => actionMutation.mutate({ id: task.id, action: 'retry-failed' })}
+                                  >
+                                    {t('retry')}
+                                  </Button>
+                                )}
+                                <Button size="sm" variant="secondary" onClick={() => setDetailTaskId(task.id)}>
+                                  {t('detail')}
+                                </Button>
+                                {task.can_delete && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => deleteMutation.mutate(task.id)}
+                                    aria-label={fmt('deleteTaskAria', { id: task.id })}
+                                    title={t('deleteTaskTitle')}
+                                  >
+                                    <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                                  </Button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Cards */}
+                <div className="md:hidden divide-y divide-line-subtle">
+                  {filteredWatchFallbackTasks.map((task) => {
+                    const progress = describeTaskProgress(task, lang);
+                    return (
+                      <div key={task.id} className="p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="mono text-[12px] text-accent">#{task.id}</span>
+                            <span className="text-[13px] font-medium truncate">{task.display_file_name || task.source_link}</span>
+                          </div>
+                          <StatusBadge status={task.status} />
+                        </div>
+                        <div className="flex items-center justify-between text-[12px] text-secondary">
+                          <span>{task.target_profile || 'pikpak'}</span>
+                          <span className="mono">
+                            {progress.summaryText || `${task.completed_items} / ${task.total_items} (${task.progress_percent}%)`}
+                          </span>
+                        </div>
+                        <ProgressBar percent={progress.barPercent} />
+                        <div className="flex items-center justify-end gap-2 pt-1">
+                          {task.can_retry && (
+                            <Button size="sm" variant="primary" onClick={() => actionMutation.mutate({ id: task.id, action: 'retry-failed' })}>
+                              {t('retry')}
+                            </Button>
+                          )}
+                          <Button size="sm" variant="secondary" onClick={() => setDetailTaskId(task.id)}>
+                            {t('detail')}
+                          </Button>
+                          {task.can_delete && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => deleteMutation.mutate(task.id)}
+                              aria-label={fmt('deleteTaskAria', { id: task.id })}
+                              title={t('deleteTaskTitle')}
+                            >
+                              <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </>
             )}
@@ -996,6 +1241,11 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                 <div className="mono text-[15px] font-semibold mt-1">
                   {detail.task.completed_items} / {detail.task.total_items} ({detail.task.progress_percent}%)
                 </div>
+                {detailProgress?.summaryText && (
+                  <div className="mono text-[11px] text-secondary mt-1">
+                    {detailProgress.summaryText}
+                  </div>
+                )}
               </div>
             </div>
             {detail.task.error_message && (
@@ -1015,21 +1265,34 @@ export function TransfersPage({ initialTab = 'tasks' }: { initialTab?: TransferS
                 {fmt('transferItemsTitle', { count: detail.items?.length ?? 0 })}
               </div>
               <div className="space-y-1.5">
-                {(detail.items ?? []).slice(0, 60).map((item) => (
-                  <div key={item.id} className="rounded-[8px] border border-line px-3 py-2 text-[12px] space-y-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-primary truncate">{item.file_name || `Item #${item.id}`}</span>
-                      <StatusBadge status={item.status} />
+                {(detail.items ?? []).slice(0, 60).map((item) => {
+                  const itemProgress = describeItemProgress(item, lang);
+                  return (
+                    <div key={item.id} className="rounded-[8px] border border-line px-3 py-2 text-[12px] space-y-0.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-primary truncate">{item.file_name || `Item #${item.id}`}</span>
+                        <StatusBadge status={item.status} />
+                      </div>
+                      <div className="flex items-center justify-between text-muted mono text-[11px]">
+                        <span>{formatBytes(item.file_size)}</span>
+                        <span>{item.media_type || item.phase || ''}</span>
+                      </div>
+                      {itemProgress.isActive && (itemProgress.hasByteProgress || itemProgress.summaryText) && (
+                        <div className="space-y-1 pt-1">
+                          <ProgressBar percent={itemProgress.barPercent} className="h-[4px]" />
+                          {itemProgress.summaryText && (
+                            <div className="mono text-[11px] text-secondary">
+                              {itemProgress.summaryText}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      {item.error_message && (
+                        <div style={{ color: 'var(--color-status-danger-text)' }}>{item.error_message}</div>
+                      )}
                     </div>
-                    <div className="flex items-center justify-between text-muted mono text-[11px]">
-                      <span>{formatBytes(item.file_size)}</span>
-                      <span>{item.media_type || item.phase || ''}</span>
-                    </div>
-                    {item.error_message && (
-                      <div style={{ color: 'var(--color-status-danger-text)' }}>{item.error_message}</div>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

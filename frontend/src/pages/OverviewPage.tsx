@@ -25,6 +25,7 @@ import {
   useToast,
 } from '../components/ui';
 import { formatBytes, formatSpeed } from '../lib/format';
+import { describeTaskProgress } from '../lib/taskProgress';
 import { getSettingValue } from '../lib/settingsPatch';
 import { useI18n } from '../contexts/I18nContext';
 import type { ViewKey } from '../lib/routes';
@@ -83,6 +84,10 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
   const stats = statsQuery.data;
 
   const activeTasks = tasks.filter((t) => t.status === 'running' || t.status === 'pending');
+  const watchInlineActiveTasks = tasksQuery.data?.watch_inline_active_tasks ?? [];
+  const watchInlineActiveCount =
+    tasksQuery.data?.watch_inline_stats?.active ?? watchInlineActiveTasks.length;
+  const combinedActiveTasks = [...watchInlineActiveTasks, ...activeTasks];
   const failedItems = (failedMediaQuery.data?.transfer_items.items ?? []).filter((it) => it.status === 'failure');
   const failedItemCount = taskStats?.failed_items ?? failedItems.length;
 
@@ -145,10 +150,11 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
         <Card className="space-y-1">
           <div className="text-[12px] text-secondary">{t('kpiActiveTasks')}</div>
           <div className="mono text-[24px] font-bold leading-[30px] text-accent">
-            {(taskStats?.running_tasks ?? 0) + (taskStats?.pending_tasks ?? 0)}
+            {(taskStats?.running_tasks ?? 0) + (taskStats?.pending_tasks ?? 0) + watchInlineActiveCount}
           </div>
           <div className="text-[12px] text-muted">
             {copy.taskCounts(taskStats?.running_tasks ?? 0, taskStats?.pending_tasks ?? 0, taskStats?.paused_tasks ?? 0)}
+            {watchInlineActiveCount > 0 ? ` · ${copy.watchFallbackCount(watchInlineActiveCount)}` : ''}
           </div>
         </Card>
         <Card className="space-y-1">
@@ -280,14 +286,20 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
               </button>
             </div>
 
-            {activeTasks.length === 0 ? (
+            {combinedActiveTasks.length === 0 ? (
               <div className="py-8 text-center text-[13px] text-muted">
                 {t('noActiveTasks')}
               </div>
             ) : (
               <div className="space-y-2.5">
-                {activeTasks.slice(0, 4).map((task) => {
-                  const speed = Number(task.download_speed_bps || task.upload_speed_bps || 0);
+                {combinedActiveTasks.slice(0, 6).map((task) => {
+                  const progress = describeTaskProgress(task, lang);
+                  const isFallbackWatch = progress.isWatchInline;
+                  const speed = progress.speedBps;
+                  const speedLabel = speed > 0 ? formatSpeed(speed) : '';
+                  const progressText = isFallbackWatch
+                    ? (progress.summaryText || `${task.completed_items} / ${task.total_items} (${task.progress_percent}%)`)
+                    : `${task.completed_items} / ${task.total_items} (${task.progress_percent}%)${progress.summaryText ? ` · ${progress.summaryText}` : ''}${speedLabel && !progress.summaryText.includes(speedLabel) ? ` · ${speedLabel}` : ''}`;
                   return (
                     <div
                       key={task.id}
@@ -296,22 +308,31 @@ export function OverviewPage({ onNavigate }: { onNavigate: (v: ViewKey) => void 
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
                           <span className="mono text-[12px] text-accent">#{task.id}</span>
-                          <span className="text-[13px] font-medium text-primary truncate max-w-[260px]">
-                            {task.source_link}
+                          <span
+                            className="text-[13px] font-medium text-primary truncate max-w-[260px]"
+                            title={isFallbackWatch ? (task.display_file_name || task.source_link) : task.source_link}
+                          >
+                            {isFallbackWatch ? (task.display_file_name || task.source_link) : task.source_link}
                           </span>
+                          {isFallbackWatch && (
+                            <StatusBadge kind="archive" label={t('watchFallbackBadge')} />
+                          )}
                           <StatusBadge status={task.status} />
                         </div>
                         <div className="flex items-center gap-2">
                           <span className="mono text-[12px] text-secondary">
-                            {task.completed_items} / {task.total_items} ({task.progress_percent}%)
-                            {speed > 0 ? ` · ${formatSpeed(speed)}` : ''}
+                            {progressText}
                           </span>
-                          <Button size="sm" variant="secondary" onClick={() => onNavigate('transfers')}>
-                            {t('detail')}
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => onNavigate(isFallbackWatch ? 'watches' : 'transfers')}
+                          >
+                            {isFallbackWatch ? t('viewWatches') : t('detail')}
                           </Button>
                         </div>
                       </div>
-                      <ProgressBar percent={task.progress_percent} />
+                      <ProgressBar percent={progress.barPercent} />
                     </div>
                   );
                 })}

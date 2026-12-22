@@ -106,6 +106,9 @@ export const DICT: Record<string, I18nEntry> = {
   quickRetryFailedTitle: { zh: '失败项快捷处理', en: 'Failed Items Quick Actions' },
   quickRetryOne: { zh: '一键重试', en: 'Retry All' },
   noFailedItemsNow: { zh: '当前无待处理失败项', en: 'No pending failed items' },
+  watchFallbackBadge: { zh: '监听回退', en: 'Watch fallback' },
+  watchFallbackCount: { zh: '{count} 监听回退', en: '{count} watch fallback' },
+  viewWatches: { zh: '查看监听', en: 'View watches' },
 
   // Transfers
   transfersSubtitle: {
@@ -113,6 +116,12 @@ export const DICT: Record<string, I18nEntry> = {
     en: 'Manage transfer tasks, channel downloads, local uploads, and operation history.',
   },
   tabTransferTasks: { zh: '转存任务', en: 'Transfer Tasks' },
+  tabWatchFallback: { zh: '监听回退', en: 'Watch Fallback' },
+  emptyWatchFallbackTitle: { zh: '暂无监听回退任务', en: 'No watch fallback tasks yet' },
+  emptyWatchFallbackDesc: {
+    zh: '当实时监听遇到禁止转发频道并触发下载后上传时，实时进度会显示在这里。',
+    en: 'When a live watch hits a restricted channel and falls back to download-then-upload, live progress appears here.',
+  },
   tabChannelDownload: { zh: '频道下载', en: 'Channel Download' },
   tabLocalUpload: { zh: '本地上传', en: 'Local Upload' },
   tabOperationHistory: { zh: '操作历史', en: 'Operation History' },
@@ -260,6 +269,9 @@ export const DICT: Record<string, I18nEntry> = {
   emptyWatchesDesc: { zh: '点击右上角「新建监听」配置频道监听转发或监听下载。', en: 'Click "New Watch" to add a forwarding or download watch.' },
   watchEventStreamTitle: { zh: '监听事件流', en: 'Watch Event Stream' },
   watchDownloadTasksTitle: { zh: '监听下载任务', en: 'Watch Download Tasks' },
+  inspectorEvents: { zh: '事件流', en: 'Events' },
+  inspectorDownloads: { zh: '下载回退任务', en: 'Fallback Tasks' },
+  viewFallbackTasks: { zh: '查看下载回退任务', en: 'View fallback download tasks' },
   deferredQueueTitle: { zh: '评论区延迟抓取队列', en: 'Deferred Comment Queue' },
   selectWatchHint: { zh: '请在左侧点击选择一条监听规则', en: 'Select a watch rule on the left' },
   selectWatchEventsHint: { zh: '点击左侧任意监听行查看实时转发事件流', en: 'Select a watch rule on the left to inspect events' },

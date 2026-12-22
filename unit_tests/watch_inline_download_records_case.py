@@ -244,6 +244,133 @@ class WatchInlineDownloadRecordsCase(unittest.TestCase):
             self.assertEqual(2048, by_id[active_id]["active_speed_bps"])
             self.assertEqual("done.mp4", by_id[done_id]["display_file_name"])
 
+    def test_task_list_surfaces_active_watch_inline_progress_and_stats(self):
+        from module.adapters.webui.view_model import WebUiViewModel
+        from module.persistence.transfer_store import ExecutionMode, TransferStatus, TransferStore
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            store = TransferStore(directory=directory)
+            web_id = store.create_task(
+                "https://t.me/web/1",
+                "https://t.me/pikpak_bot",
+                execution_mode=ExecutionMode.WEB_QUEUE,
+            )
+            active_id = store.create_task(
+                "https://t.me/watch/2",
+                "https://t.me/pikpak_bot",
+                execution_mode=ExecutionMode.WATCH_INLINE,
+                watch_id="forward:a->b",
+            )
+            done_id = store.create_task(
+                "https://t.me/watch/3",
+                "https://t.me/pikpak_bot",
+                execution_mode=ExecutionMode.WATCH_INLINE,
+                watch_id="forward:a->b",
+            )
+            store.update_task(web_id, status=TransferStatus.RUNNING, total_items=1, started=True)
+            store.update_task(active_id, status=TransferStatus.RUNNING, total_items=1, started=True)
+            store.update_task(done_id, status=TransferStatus.SUCCESS, total_items=1, finished=True)
+            store.add_item(
+                task_id=active_id,
+                source_chat_id="123",
+                source_message_id=2,
+                source_link="https://t.me/watch/2",
+                target_link="https://t.me/pikpak_bot",
+                media_type="video",
+                file_name="fallback.mp4",
+                file_size=2000,
+                phase="uploading",
+                status=TransferStatus.RUNNING,
+            )
+            item_id = store.list_items(active_id)[0]["id"]
+            store.update_item_progress(
+                item_id=item_id,
+                phase="uploading",
+                download_current=2000,
+                download_total=2000,
+                download_speed_bps=0,
+                upload_current=500,
+                upload_total=2000,
+                upload_speed_bps=4096,
+            )
+
+            payload = WebUiViewModel(store).task_list()
+            self.assertEqual([web_id], [t["id"] for t in payload["tasks"]])
+            self.assertEqual([active_id], [t["id"] for t in payload["watch_inline_active_tasks"]])
+            active_task = payload["watch_inline_active_tasks"][0]
+            self.assertEqual("uploading", active_task["active_phase"])
+            self.assertEqual(25, active_task["active_progress_percent"])
+            self.assertEqual(500, active_task["active_progress_current"])
+            self.assertEqual(2000, active_task["active_progress_total"])
+            self.assertEqual(4096, active_task["active_speed_bps"])
+            self.assertEqual("fallback.mp4", active_task["display_file_name"])
+            self.assertEqual(2, payload["watch_inline_stats"]["total"])
+            self.assertEqual(1, payload["watch_inline_stats"]["active"])
+            self.assertEqual(1, payload["watch_inline_stats"]["running"])
+            self.assertEqual(1, payload["watch_inline_stats"]["completed"])
+
+    def test_watch_inline_tasks_list_and_active_only_filter(self):
+        from module.adapters.webui.view_model import WebUiViewModel
+        from module.persistence.transfer_store import ExecutionMode, TransferStatus, TransferStore
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
+            store = TransferStore(directory=directory)
+            running_id = store.create_task(
+                "https://t.me/watch/1",
+                execution_mode=ExecutionMode.WATCH_INLINE,
+                watch_id="forward:a->b",
+            )
+            failed_id = store.create_task(
+                "https://t.me/watch/2",
+                execution_mode=ExecutionMode.WATCH_INLINE,
+                watch_id="forward:a->b",
+            )
+            store.update_task(running_id, status=TransferStatus.RUNNING, started=True)
+            store.update_task(failed_id, status=TransferStatus.FAILURE, finished=True)
+            vm = WebUiViewModel(store)
+
+            all_payload = vm.watch_inline_tasks(limit=50, active_only=False)
+            self.assertEqual({running_id, failed_id}, {t["id"] for t in all_payload["tasks"]})
+            self.assertEqual(1, all_payload["counts"]["active"])
+            self.assertEqual(1, all_payload["counts"]["failed"])
+
+            active_payload = vm.watch_inline_tasks(limit=50, active_only=True)
+            self.assertEqual([running_id], [t["id"] for t in active_payload["tasks"]])
+            self.assertEqual(2, active_payload["counts"]["total"])
+
+    def test_tasks_handler_supports_execution_mode_watch_inline_query(self):
+        from types import SimpleNamespace
+        from module.adapters.webui.handlers.tasks import handle_get
+
+        calls = []
+
+        class FakeHandler:
+            def _query_int(self, query, key, default):
+                raw = (query.get(key) or [str(default)])[0]
+                return int(raw)
+
+            def _send_json(self, payload):
+                calls.append(payload)
+
+        class FakeVM:
+            def watch_inline_tasks(self, limit=100, active_only=False):
+                return {"tasks": [], "counts": {"total": 0, "active": 0}, "limit": limit, "active_only": active_only}
+
+        server = SimpleNamespace(
+            view_model=FakeVM(),
+            get_settings=lambda: {"user": {}},
+        )
+        parsed = SimpleNamespace(path="/api/tasks", query="execution_mode=watch_inline&limit=25&active_only=1")
+        self.assertTrue(handle_get(FakeHandler(), server, parsed))
+        self.assertEqual(1, len(calls))
+        self.assertEqual(25, calls[0]["limit"])
+        self.assertTrue(calls[0]["active_only"])
+
+        parsed_default = SimpleNamespace(path="/api/tasks", query="execution_mode=watch_inline")
+        self.assertTrue(handle_get(FakeHandler(), server, parsed_default))
+        self.assertEqual(100, calls[1]["limit"])
+        self.assertFalse(calls[1]["active_only"])
+
     def test_source_link_belongs_to_watch(self):
         from module.transfer.watch_inline import source_link_belongs_to_watch
 

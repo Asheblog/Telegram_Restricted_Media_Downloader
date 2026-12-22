@@ -4,6 +4,7 @@ export const overviewCopy = {
   zh: {
     taskCounts: (running: number, queued: number, paused: number) => `${running} 运行中 · ${queued} 排队中 · ${paused} 已暂停`,
     retrySubmitted: '已触发失败项重试',
+    watchFallbackCount: (count: number) => `${count} 监听回退`,
     retryableFailure: '转存失败，可重试',
     item: '媒体项',
     task: '任务',
@@ -12,6 +13,7 @@ export const overviewCopy = {
   en: {
     taskCounts: (running: number, queued: number, paused: number) => `${running} running · ${queued} queued · ${paused} paused`,
     retrySubmitted: 'Retry requested',
+    watchFallbackCount: (count: number) => `${count} watch fallback`,
     retryableFailure: 'Transfer failed. You can retry it.',
     item: 'Item',
     task: 'Task',
@@ -35,6 +37,11 @@ const watchMessages = {
   local: { zh: '本地', en: 'Local' },
   queue: { zh: '队列', en: 'Queued' },
   completed: { zh: '已完成', en: 'Completed' },
+  fallbackStats: {
+    zh: '回退队列 {active} · 完成 {complete}',
+    en: 'Fallback {active} · Done {complete}',
+  },
+  retryTaskSubmitted: { zh: '已提交任务 #{id} 重试', en: 'Retry submitted for task #{id}' },
   today: { zh: '今日', en: 'Today' },
   allTime: { zh: '共', en: 'Total' },
   eventScope: { zh: '事件时间范围', en: 'Event time range' },

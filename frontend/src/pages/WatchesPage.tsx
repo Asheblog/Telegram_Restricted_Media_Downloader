@@ -20,9 +20,11 @@ import {
   Toggle,
   Drawer,
   EmptyState,
+  ProgressBar,
   useToast,
 } from '../components/ui';
 import { formatTime, formatClock } from '../lib/format';
+import { describeTaskProgress } from '../lib/taskProgress';
 import { useI18n, type Lang } from '../contexts/I18nContext';
 import { watchCopy } from './liveAuditCopy';
 import {
@@ -191,6 +193,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [tab, setTab] = useState<WatchTab>('active');
+  const [inspectorMode, setInspectorMode] = useState<'events' | 'downloads'>('events');
   const [selectedWatchId, setSelectedWatchId] = useState<string | null>(null);
   const [eventTodayOnly, setEventTodayOnly] = useState(false);
   const [eventFilter, setEventFilter] = useState<'' | 'success' | 'skipped' | 'failure'>('');
@@ -248,7 +251,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
         ),
       );
     },
-    enabled: Boolean(selectedWatchId) && (tab === 'active' || tab === 'forward'),
+    enabled: Boolean(selectedWatchId) && (tab === 'active' || tab === 'forward') && inspectorMode === 'events',
     // Keep this stream's counts available without rendering the previous page's rows.
     placeholderData: (previous, query) => (
       query?.queryKey[1] === selectedWatchId
@@ -269,14 +272,17 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   }, [validEventOffset, eventOffset]);
   const eventsLoading = eventsQuery.isPending || eventsQuery.isPlaceholderData || validEventOffset !== eventOffset;
 
+  const showDownloadInspector =
+    tab === 'download' || ((tab === 'active' || tab === 'forward') && inspectorMode === 'downloads');
+
   const downloadTasksQuery = useQuery({
     queryKey: ['watch-download-tasks', selectedWatchId],
     queryFn: () =>
       api.get<WatchDownloadResponse>(
         `/api/watches/${encodeURIComponent(selectedWatchId!)}/download-tasks`,
       ),
-    enabled: Boolean(selectedWatchId) && tab === 'download',
-    refetchInterval: 10000,
+    enabled: Boolean(selectedWatchId) && showDownloadInspector,
+    refetchInterval: 5000,
   });
 
   const deferredQuery = useQuery({
@@ -355,6 +361,16 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     onError: (e: Error) => notify(e.message, 'error'),
   });
 
+  const retryTaskMutation = useMutation({
+    mutationFn: (taskId: number) => api.post(`/api/tasks/${taskId}/retry-failed`, {}),
+    onSuccess: (_res, taskId) => {
+      notify(watchCopy(lang, 'retryTaskSubmitted', { id: taskId }), 'success');
+      void queryClient.invalidateQueries({ queryKey: ['watch-download-tasks'] });
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
+    },
+    onError: (e: Error) => notify(e.message, 'error'),
+  });
+
   const watches = watchesQuery.data?.watches ?? [];
   const forwardWatches = watches.filter((w) => w.type === 'forward');
   const downloadWatches = watches.filter((w) => w.type === 'download');
@@ -371,8 +387,16 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
     setLocalOffset(0);
   }
 
+  function selectWatchDownloads(id: string) {
+    setSelectedWatchId(id);
+    setInspectorMode('downloads');
+    setLocalOffset(0);
+    if (tab === 'deferred') setTab('active');
+  }
+
   function selectWatchEventScope(id: string, todayOnly: boolean) {
     setSelectedWatchId(id);
+    setInspectorMode('events');
     setEventTodayOnly(todayOnly);
     setEventFilter('');
     setEventOffset(0);
@@ -410,6 +434,9 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
         </button>
       );
     };
+    const fallbackQueueCount = Number(rawWatch.download_queue_count ?? 0);
+    const fallbackCompletedCount = Number(rawWatch.download_completed_count ?? 0);
+    const hasFallback = fallbackQueueCount > 0 || fallbackCompletedCount > 0;
     return (
       <>
         <div className="flex flex-wrap items-center gap-0.5">
@@ -420,6 +447,23 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
           {renderScopeButton(false, labels.totalLabel)}
         </div>
         <div className="text-[11px] text-muted">{detail}</div>
+        {hasFallback && (
+          <button
+            type="button"
+            aria-pressed={selected && showDownloadInspector}
+            title={t('viewFallbackTasks')}
+            onClick={(e) => {
+              e.stopPropagation();
+              selectWatchDownloads(w.id);
+            }}
+            className="mt-0.5 inline-flex items-center gap-1 rounded-[5px] border border-line-subtle bg-surface px-1.5 py-0.5 text-[11px] font-medium text-accent hover:bg-hover cursor-pointer transition-colors"
+          >
+            {watchCopy(lang, 'fallbackStats', {
+              active: fallbackQueueCount,
+              complete: fallbackCompletedCount,
+            })}
+          </button>
+        )}
       </>
     );
   }
@@ -539,7 +583,7 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
   const allDownloadTasks = downloadTasksQuery.data?.tasks ?? [];
   const deferredTotal = deferredCaptures.length;
   const downloadTotal = allDownloadTasks.length;
-  const localTotal = tab === 'download' ? downloadTotal : deferredTotal;
+  const localTotal = showDownloadInspector ? downloadTotal : deferredTotal;
   const validLocalOffset = clampPageOffset(localOffset, localTotal, INSPECTOR_PAGE_SIZE);
   useEffect(() => {
     if (validLocalOffset !== localOffset) setLocalOffset(validLocalOffset);
@@ -920,11 +964,65 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                   </div>
                 )}
               </>
-            ) : tab === 'download' ? (
+            ) : showDownloadInspector ? (
               <>
-                <h2 className="text-[15px] font-semibold wrap-anywhere">
-                  {t('watchDownloadTasksTitle')} {selectedWatch ? `· ${selectedWatch.source_link}` : ''}
-                </h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-[15px] font-semibold wrap-anywhere">
+                    {t('watchDownloadTasksTitle')} {selectedWatch ? `· ${selectedWatch.source_link}` : ''}
+                  </h2>
+                  <span
+                    className={`text-[11px] whitespace-nowrap ${
+                      sseBadge.state === 'live'
+                        ? 'text-[var(--color-status-success-text)]'
+                        : sseBadge.state === 'offline'
+                          ? 'text-[var(--color-status-warning-text)]'
+                          : 'text-muted'
+                    }`}
+                  >
+                    {sseBadge.text}
+                  </span>
+                </div>
+                {selectedWatchId && (tab === 'active' || tab === 'forward') && (
+                  <div
+                    role="group"
+                    aria-label={t('watchDownloadTasksTitle')}
+                    className="inline-flex items-center rounded-[8px] bg-subtle p-0.5 gap-0.5 self-start"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={inspectorMode === 'events'}
+                      onClick={() => {
+                        setInspectorMode('events');
+                        setLocalOffset(0);
+                      }}
+                      className={`min-h-[28px] px-2.5 py-1 rounded-[6px] text-[12px] font-medium cursor-pointer ${
+                        inspectorMode === 'events'
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      {t('inspectorEvents')}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={inspectorMode === 'downloads'}
+                      onClick={() => {
+                        setInspectorMode('downloads');
+                        setLocalOffset(0);
+                      }}
+                      className={`min-h-[28px] px-2.5 py-1 rounded-[6px] text-[12px] font-medium cursor-pointer ${
+                        inspectorMode === 'downloads'
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      {t('inspectorDownloads')}
+                      {Number(selectedWatch?.download_queue_count ?? 0) > 0
+                        ? ` (${selectedWatch?.download_queue_count})`
+                        : ''}
+                    </button>
+                  </div>
+                )}
                 {!selectedWatchId ? (
                   <div className="py-10 text-center text-[13px] text-muted">
                     {t('selectWatchHint')}
@@ -949,18 +1047,53 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                     ) : allDownloadTasks.length === 0 ? (
                       <div className="py-8 text-center text-[13px] text-muted">{watchCopy(lang, 'downloadsEmpty')}</div>
                     ) : (
-                      allDownloadTasks.slice(validLocalOffset, localEnd).map((t: TaskModel) => (
-                        <div key={t.id} className="rounded-[8px] bg-subtle p-2.5 space-y-1">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="mono text-[12px] text-accent">#{t.id}</span>
-                            <StatusBadge status={t.status} />
+                      allDownloadTasks.slice(validLocalOffset, localEnd).map((task: TaskModel) => {
+                        const progress = describeTaskProgress(task, lang);
+                        const showLive =
+                          progress.isActive &&
+                          (progress.hasByteProgress || Boolean(progress.phaseText) || progress.speedBps > 0);
+                        return (
+                          <div key={task.id} className="rounded-[8px] bg-subtle p-2.5 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="mono text-[12px] text-accent">#{task.id}</span>
+                              <StatusBadge status={task.status} />
+                            </div>
+                            <div className="text-[12px] text-primary truncate" title={task.display_file_name || task.source_link}>
+                              {task.display_file_name || task.source_link}
+                            </div>
+                            {showLive && (
+                              <div className="space-y-1 pt-0.5">
+                                <ProgressBar percent={progress.barPercent} className="h-[5px]" />
+                                {progress.summaryText && (
+                                  <div className="mono text-[11px] text-secondary">
+                                    {progress.summaryText}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {task.error_message && (
+                              <div className="text-[11px] break-words" style={{ color: 'var(--color-status-danger-text)' }}>
+                                {task.error_message}
+                              </div>
+                            )}
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="mono text-[11px] text-muted">
+                                {task.completed_items} / {task.total_items} · {formatTime(task.updated_at)}
+                              </div>
+                              {task.can_retry && (
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  disabled={retryTaskMutation.isPending}
+                                  onClick={() => retryTaskMutation.mutate(task.id)}
+                                >
+                                  {t('retry')}
+                                </Button>
+                              )}
+                            </div>
                           </div>
-                          <div className="text-[12px] text-primary truncate">{t.display_file_name || t.source_link}</div>
-                          <div className="mono text-[11px] text-muted">
-                            {t.completed_items} / {t.total_items} · {formatTime(t.updated_at)}
-                          </div>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                     {!downloadTasksQuery.isError && downloadTotal > INSPECTOR_PAGE_SIZE && (
                       <InspectorPager
@@ -992,6 +1125,47 @@ export function WatchesPage({ sseLive }: { sseLive?: boolean }) {
                     {sseBadge.text}
                   </span>
                 </div>
+                {selectedWatchId && (tab === 'active' || tab === 'forward') && (
+                  <div
+                    role="group"
+                    aria-label={t('watchDownloadTasksTitle')}
+                    className="inline-flex items-center rounded-[8px] bg-subtle p-0.5 gap-0.5 self-start"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={inspectorMode === 'events'}
+                      onClick={() => {
+                        setInspectorMode('events');
+                        setLocalOffset(0);
+                      }}
+                      className={`min-h-[28px] px-2.5 py-1 rounded-[6px] text-[12px] font-medium cursor-pointer ${
+                        inspectorMode === 'events'
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      {t('inspectorEvents')}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={inspectorMode === 'downloads'}
+                      onClick={() => {
+                        setInspectorMode('downloads');
+                        setLocalOffset(0);
+                      }}
+                      className={`min-h-[28px] px-2.5 py-1 rounded-[6px] text-[12px] font-medium cursor-pointer ${
+                        inspectorMode === 'downloads'
+                          ? 'bg-surface text-primary shadow-xs'
+                          : 'text-secondary hover:text-primary'
+                      }`}
+                    >
+                      {t('inspectorDownloads')}
+                      {Number(selectedWatch?.download_queue_count ?? 0) > 0
+                        ? ` (${selectedWatch?.download_queue_count})`
+                        : ''}
+                    </button>
+                  </div>
+                )}
                 {!selectedWatchId ? (
                   <div className="py-12 text-center text-[13px] text-muted flex flex-col items-center gap-2">
                     <Eye className="w-6 h-6 opacity-50" />

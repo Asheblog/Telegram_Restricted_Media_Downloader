@@ -426,4 +426,49 @@ describe('TransfersPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('加载转存任务失败：network down');
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
   });
+
+  it('loads watch fallback tasks with live byte progress and speed', async () => {
+    const calls: string[] = [];
+    mockFetch((url) => {
+      calls.push(url);
+      if (url === '/api/tasks') {
+        return jsonResponse({
+          ...tasksResponse,
+          watch_inline_stats: { total: 1, active: 1, running: 1, pending: 0, paused: 0, completed: 0, failed: 0 },
+        });
+      }
+      if (url === '/api/tasks?execution_mode=watch_inline&limit=100') {
+        return jsonResponse({
+          counts: { total: 1, active: 1, running: 1, pending: 0, paused: 0, completed: 0, failed: 0 },
+          tasks: [{
+            ...tasksResponse.tasks[0],
+            id: 88,
+            execution_mode: 'watch_inline',
+            watch_id: 'forward:a->b',
+            display_file_name: 'telegram-fallback.mp4',
+            active_phase: 'uploading',
+            active_progress_current: 40 * 1024 * 1024,
+            active_progress_total: 100 * 1024 * 1024,
+            active_progress_percent: 40,
+            active_speed_bps: 512 * 1024,
+          }],
+        });
+      }
+      return undefined;
+    });
+
+    renderPage(<TransfersPage />);
+    await screen.findAllByText('https://t.me/demo_channel');
+    fireEvent.click(screen.getByRole('button', { name: /监听回退/ }));
+
+    expect(await screen.findByRole('button', { name: /监听回退/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /监听回退/ }));
+
+    const table = await screen.findByRole('table');
+    expect(within(table).getByText('telegram-fallback.mp4')).toBeInTheDocument();
+    expect(within(table).getByText(/上传中/)).toBeInTheDocument();
+    expect(within(table).getByText(/40%/)).toBeInTheDocument();
+    expect(within(table).getByText(/512 KB\/s/)).toBeInTheDocument();
+    expect(calls).toContain('/api/tasks?execution_mode=watch_inline&limit=100');
+  });
 });

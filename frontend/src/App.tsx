@@ -123,7 +123,7 @@ export function App() {
       sseStatus={sseStatus}
       activeRemote={activeRemote}
       counts={{
-        activeTasks: (stats?.running_tasks ?? 0) + (stats?.pending_tasks ?? 0),
+        activeTasks: (stats?.running_tasks ?? 0) + (stats?.pending_tasks ?? 0) + (tasksQuery.data?.watch_inline_stats?.active ?? 0),
         watches: watchesQuery.data?.watches?.length ?? 0,
         failedItems: stats?.failed_items ?? 0,
       }}

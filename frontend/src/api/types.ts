@@ -19,6 +19,16 @@ export interface TaskSummaryCounts {
   failed_items: number;
 }
 
+export interface WatchInlineTaskCounts {
+  total: number;
+  active: number;
+  running: number;
+  pending: number;
+  paused: number;
+  completed: number;
+  failed: number;
+}
+
 export interface DiskMetrics {
   temp_used_bytes?: number;
   temp_budget_bytes?: number;
@@ -66,7 +76,17 @@ export interface TaskModel {
   can_retry: boolean;
   can_delete: boolean;
   active_file_name?: string;
+  active_item_id?: number | null;
+  active_phase?: string;
+  active_progress_current?: number;
+  active_progress_total?: number;
+  active_progress_percent?: number;
+  active_speed_bps?: number;
+  download_current?: number;
+  download_total?: number;
   download_speed_bps?: number;
+  upload_current?: number;
+  upload_total?: number;
   upload_speed_bps?: number;
   [key: string]: unknown;
 }
@@ -74,7 +94,14 @@ export interface TaskModel {
 export interface TasksResponse {
   tasks: TaskModel[];
   task_stats: TaskSummaryCounts;
+  watch_inline_active_tasks?: TaskModel[];
+  watch_inline_stats?: WatchInlineTaskCounts;
   metrics?: Record<string, number>;
+}
+
+export interface WatchInlineTasksResponse {
+  tasks: TaskModel[];
+  counts: WatchInlineTaskCounts;
 }
 
 export interface TaskItemModel {
@@ -91,6 +118,17 @@ export interface TaskItemModel {
   temp_path?: string;
   phase?: string;
   status: string;
+  download_current?: number;
+  download_total?: number;
+  download_speed_bps?: number;
+  upload_current?: number;
+  upload_total?: number;
+  upload_speed_bps?: number;
+  active_phase?: string;
+  active_progress_current?: number;
+  active_progress_total?: number;
+  active_progress_percent?: number;
+  active_speed_bps?: number;
   error_message?: string;
   archive_status?: string;
   archive_error?: string;
@@ -140,6 +178,8 @@ export interface WatchModel {
   today_count?: number;
   event_count?: number;
   deferred_comment_count?: number;
+  download_queue_count?: number;
+  download_completed_count?: number;
   [key: string]: unknown;
 }
 
