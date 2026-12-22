@@ -5,7 +5,7 @@ import { I18nProvider } from '../../contexts/I18nContext';
 import { ThemeProvider } from '../../contexts/ThemeContext';
 import { AppShell } from './AppShell';
 
-function renderShell(onLogout = vi.fn()) {
+function renderShell(onLogout = vi.fn(), failedItems = 1) {
   return render(
     <StrictMode>
       <ThemeProvider>
@@ -16,7 +16,7 @@ function renderShell(onLogout = vi.fn()) {
             version="0.2.273"
             sseStatus="live"
             activeRemote="pikpak"
-            counts={{ activeTasks: 1, watches: 2, failedItems: 1 }}
+            counts={{ activeTasks: 1, watches: 2, failedItems }}
             onLogout={onLogout}
           >
             <div>content</div>
@@ -119,11 +119,30 @@ describe('AppShell sidebar collapse and footer layout', () => {
     const nav = within(aside).getByRole('navigation');
     expect(nav).toHaveClass('gap-2');
     const overviewBtn = within(aside).getByRole('button', { name: '工作台概览', current: 'page' });
-    expect(overviewBtn).toHaveClass('h-11', 'text-[15px]', 'gap-3');
+    expect(overviewBtn).toHaveClass('min-h-11', 'text-[15px]', 'gap-3');
 
     fireEvent.click(within(aside).getByRole('button', { name: '折叠侧栏' }));
     expect(aside).toHaveClass('w-[68px]');
     const collapsedOverview = within(aside).getByRole('button', { name: '工作台概览', current: 'page' });
     expect(collapsedOverview).toHaveClass('size-10');
+  });
+
+  it('allows long English labels to wrap without clipping the numeric badge', () => {
+    localStorage.setItem('trmd_lang_v2', 'en');
+    renderShell(vi.fn(), 1234567);
+    const sidebar = within(screen.getByRole('complementary'));
+    for (const [label, count] of [['Transfers & Downloads', '1'], ['Media & Archive', '1234567']]) {
+      const button = within(sidebar.getByRole('button', { name: label + ' ' + count }));
+      expect(button.getByText(label)).not.toHaveClass('truncate');
+      expect(button.getByText(count)).toHaveClass('shrink-0');
+    }
+  });
+
+  it('keeps the collapsed badge dot at the button corner, away from the icon', () => {
+    localStorage.setItem('trmd_sidebar_collapsed', '1');
+    renderShell();
+    const sidebar = within(screen.getByRole('complementary'));
+    const media = sidebar.getByRole('button', { name: '媒体与归档 1' });
+    expect(media.querySelector('span[aria-hidden="true"]')).toHaveClass('top-0.5', 'right-0.5');
   });
 });

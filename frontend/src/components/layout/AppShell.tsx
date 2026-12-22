@@ -194,18 +194,18 @@ export function AppShell({
                   onClick={() => onNavigate(item.view)}
                   className={clsx(
                     'flex items-center shrink-0 rounded-[10px] text-[15px] leading-snug motion-safe:transition-colors cursor-pointer relative',
-                    collapsed ? 'size-10 mx-auto justify-center px-0' : 'w-full h-11 gap-3 px-3',
+                    collapsed ? 'size-10 mx-auto justify-center px-0' : 'w-full min-h-11 gap-3 px-3 py-1',
                     active
                       ? 'bg-accent-soft text-accent font-medium'
                       : 'text-secondary hover:bg-subtle hover:text-primary',
                   )}
                 >
                   <Icon aria-hidden="true" className="w-[18px] h-[18px] shrink-0" />
-                  <span className={collapsed ? 'sr-only' : 'flex-1 text-left truncate'}>{item.label}</span>
+                  <span className={collapsed ? 'sr-only' : 'min-w-0 flex-1 text-left leading-tight'}>{item.label}</span>
                   {item.badge !== undefined && item.badge > 0 && (
                     <span
                       className={collapsed ? 'sr-only' : clsx(
-                        'mono text-[12px] px-2 py-0.5 rounded-full leading-none',
+                        'mono shrink-0 text-[12px] px-2 py-0.5 rounded-full leading-none',
                         item.danger
                           ? 'bg-[var(--color-status-danger-bg)] text-[var(--color-status-danger-text)]'
                           : 'bg-subtle text-secondary',
@@ -218,7 +218,7 @@ export function AppShell({
                     <span
                       aria-hidden="true"
                       className={clsx(
-                        'absolute top-2 right-2 w-1.5 h-1.5 rounded-full',
+                        'absolute top-0.5 right-0.5 w-1.5 h-1.5 rounded-full',
                         item.danger
                           ? 'bg-[var(--color-status-danger-text)]'
                           : 'bg-accent',
